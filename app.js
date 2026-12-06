@@ -468,7 +468,7 @@ async function refreshSug(){
   try {
     const all = S.watchlist.concat(S.watched);
     const haveIds = new Set(all.map(f => f.tm).filter(Boolean)), haveKeys = new Set(all.map(f => norm(f.t)));
-    const prev = new Set(((sgBatches()[key] || {}).items || []).map(i => i.tm));
+    const prev = new Set(((sgBatches().last || {}).items || []).map(i => i.tm));   // don't repeat the last batch
     const scored = S.watched.filter(f => typeof f.r === 'number' && f.tm).sort((a,b) => b.r - a.r);
     let seeds = scored.filter(f => f.r >= 8.5); if (seeds.length < 10) seeds = scored.slice(0, 20);
     seeds = seeds.sort(() => Math.random() - 0.5).slice(0, 24);   // a different mix of favourites each refresh
@@ -497,7 +497,7 @@ async function refreshSug(){
       });
     }
     // Not enough? Top-rated films in the chosen categories.
-    if (cand.size < 20){
+    if (cand.size < 10){
       say('Adding top-rated ' + (label ? label.toLowerCase() + ' ' : '') + 'films…');
       const params = {sort_by: 'vote_average.desc', 'vote_count.gte': 300};
       const gids = [...P.g].flatMap(k => OUR_TO_TMDB[k] || []);
@@ -511,13 +511,13 @@ async function refreshSug(){
         params['primary_release_date.gte'] = Math.min(...[...P.e].map(k => ERA_RANGE[k][0])) + '-01-01';
         params['primary_release_date.lte'] = Math.max(...[...P.e].map(k => ERA_RANGE[k][1])) + '-12-31';
       }
-      for (let page = 1; page <= 5 && cand.size < 40; page++){
+      for (let page = 1; page <= 5 && cand.size < 25; page++){
         const res = await tmdb('/discover/movie', Object.assign({page}, params));
         for (const x of res.results || []) if (ok(x, 'movie') && !cand.has('movie:' + x.id)) cand.set('movie:' + x.id, {x, type: 'movie', w: x.vote_average / 10, why: ''});
         if (page >= (res.total_pages || 1)) break;
       }
     }
-    const top = [...cand.values()].sort((a,b) => b.w - a.w || b.x.vote_average - a.x.vote_average).slice(0, 20);
+    const top = [...cand.values()].sort((a,b) => b.w - a.w || b.x.vote_average - a.x.vote_average).slice(0, 10);
     if (!top.length) throw {code: 'empty'};
     const items = [];
     for (let i = 0; i < top.length; i++){
@@ -532,7 +532,7 @@ async function refreshSug(){
         items.push(it);
       } catch(e){ if (e.code === 'bad_key') throw e; }
     }
-    sgBatches()[key] = {ts: today(), items, src: 'tmdb'};
+    sgBatches().last = {ts: today(), items, src: 'tmdb', label};   // one batch; the chips then filter it
     $('sgMsg').textContent = '';
     commit();
   } catch(e){
@@ -542,25 +542,30 @@ async function refreshSug(){
   sgBusy = false; $('sgRefresh').disabled = false; renderSug();
 }
 function renderSug(){
-  const key = sgKey(), label = sgLabel(), batch = sgBatches()[key], items = (batch && batch.src === 'tmdb' && batch.items) || [];
-  $('sgSub').textContent = items.length ? items.length + ' picks' + (label ? ' · ' + label : ' based on your top scores') + (batch.ts ? ' · ' + fmtDate(batch.ts) : '')
-    : (sgBusy ? '' : 'Pick categories, then tap Refresh');
-  $('sgRefresh').textContent = items.length ? '↻ Refresh' : '↻ Get picks';
+  // The chips do two jobs: they filter the picks on screen, and "Find picks" searches for new ones in the chosen categories.
+  const key = sgKey(), batch = sgBatches().last, items = (batch && batch.src === 'tmdb' && batch.items) || [];
+  const P = {c: new Set(), g: sgPick.g, e: sgPick.e}, shown = items.filter(it => matches(it, P));
+  $('sgSub').textContent = items.length
+    ? (key ? shown.length + ' of ' : '') + items.length + ' picks for ' + (batch.label || 'all categories') + (batch.ts ? ' · ' + fmtDate(batch.ts) : '')
+    : (sgBusy ? '' : 'Pick categories, then tap Find picks');
+  $('sgRefresh').textContent = '↻ Find picks';
   const ch = $('sgChips'); ch.innerHTML = '';
   [[['all','All']].concat(GENRES), ERAS].forEach((row, ri) => {
     if (ri) ch.appendChild(el('span', {class:'sep'}));
     for (const [k,l] of row){
       const on = k === 'all' ? !key : (groupOf(k) === 'g' ? sgPick.g : sgPick.e).has(k);
+      const n = items.length ? items.filter(it => inCat(it, k)).length : null;
       ch.appendChild(el('button', {class:'chip' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => {
         if (k === 'all'){ sgPick.g.clear(); sgPick.e.clear(); } else { const s2 = groupOf(k) === 'g' ? sgPick.g : sgPick.e; s2.has(k) ? s2.delete(k) : s2.add(k); }
         if (!sgBusy) $('sgMsg').textContent = '';
         renderSug();
-      }}, l));
+      }}, l, n != null ? el('span', {class:'c', text: String(n)}) : null));
     }
   });
   const ul = $('sgList'); ul.innerHTML = '';
   const all = S.watchlist.concat(S.watched);
-  for (const it of items){
+  if (items.length && !shown.length) ul.appendChild(el('li', {class:'empty', text:'None of these picks fit. Tap Find picks to search these categories.'}));
+  for (const it of shown){
     const isAdded = all.some(f => f.sid === it.id);
     const meta = [it.y, avgScore(it) != null ? 'Reviews ' + (it.sc.ax ? '≈' : '') + avgScore(it) : '', (it.g || []).map(x => GENRE1[x]).join(', ')].filter(Boolean).join(' · ');
     const more = el('div', {class:'more', style:'display:none'}, el('div', {text: it.p || 'No premise.'}),
