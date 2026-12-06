@@ -174,7 +174,7 @@ async function backfill(){
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
   backfilling = false;
-  commit(true); flash(omdbLimited ? 'OMDb’s daily limit is used up — the rest of the scores fill in tomorrow' : 'Posters and details up to date');
+  commit(true); flash(omdbLimited ? 'OMDb’s daily limit is used up' : 'Posters and details up to date');
 }
 
 const openIds = new Set();
@@ -668,11 +668,11 @@ async function refreshSug(){
       } catch(e){ if (e.code === 'bad_key') throw e; }
     }
     sgBatches().last = {ts: today(), items, src: 'tmdb', label};   // one batch; the chips then filter it
-    $('sgMsg').textContent = omdbLimited ? 'OMDb’s daily limit is used up, so critics’ scores are missing — Arthouse and High rated work properly again tomorrow.' : '';
+    $('sgMsg').textContent = omdbLimited ? 'OMDb’s daily limit is used up' : '';
     commit();
   } catch(e){
     const c = (e && e.code) || '';
-    say(c === 'bad_key' ? 'Your TMDB key isn’t working — check Settings.' : c === 'empty' ? 'Nothing new found for this combination. Try fewer filters.' : 'Couldn’t get suggestions. Check your connection and try Refresh again.');
+    say(omdbLimited ? 'OMDb’s daily limit is used up' : c === 'bad_key' ? 'Your TMDB key isn’t working — check Settings.' : c === 'empty' ? 'Nothing new found for this combination. Try fewer filters.' : 'Couldn’t get suggestions. Check your connection and try Refresh again.');
   }
   sgBusy = false; $('sgRefresh').disabled = false; renderSug();
 }
