@@ -474,13 +474,19 @@ function openSuggest(){
   $('sgMsg').textContent = '';
   renderSug(); $('sgDlg').showModal();   // nothing loads until you tap Get picks / Refresh
 }
-// Critics' and awards' bar for suggestions: a strong Metacritic or Rotten Tomatoes score, or real awards recognition.
+// "Known": a real release lots of people saw, whatever critics thought (pretty strict).
+// Recent films get a lower bar because ratings take time to pile up.
+function isKnown(o, x){
+  const recent = x.y && x.y >= new Date().getFullYear() - 1;
+  if (!o) return x.votes >= (recent ? 500 : 2000);   // no OMDb key: TMDB vote count instead
+  const votes = parseInt(String(o.imdbVotes || '0').replace(/,/g, ''), 10);
+  return votes >= (recent ? 15000 : 50000);
+}
+// "High rated" chip: critics' and awards' bar on top of that.
 function isAcclaimed(o, x){
-  if (!o) return x.votes >= 2000 && x.t10 >= 72;   // no OMDb key: fall back to widely-seen, well-rated films
+  if (!o) return x.t10 >= 75;
   const mc = parseInt(o.Metascore, 10), rt = parseInt(((o.Ratings || []).find(r => r.Source === 'Rotten Tomatoes') || {}).Value, 10);
   const aw = o.Awards || '', wins = parseInt((aw.match(/(\d+) wins?/) || [])[1] || '0', 10);
-  const votes = parseInt(String(o.imdbVotes || '0').replace(/,/g, ''), 10);
-  if (votes < 5000) return false;                                    // too obscure to judge
   if (/Won \d+ Oscars?|Nominated for \d+ Oscars?|Won \d+ BAFTA|Golden Globe/i.test(aw)) return true;
   return mc >= 70 || rt >= 88 || wins >= 10;
 }
@@ -499,14 +505,15 @@ async function refreshSug(){
     const prev = new Set(((sgBatches().last || {}).items || []).map(i => i.tm));   // don't repeat the last batch
     const scored = S.watched.filter(f => typeof f.r === 'number' && f.tm).sort((a,b) => b.r - a.r);
     let seeds = scored.filter(f => f.r >= 8.5); if (seeds.length < 10) seeds = scored.slice(0, 20);
-    seeds = seeds.sort(() => Math.random() - 0.5).slice(0, 24);   // a different mix of favourites each refresh
+    seeds = seeds.sort(() => Math.random() - 0.5).slice(0, 24);
+    // Films you loved more than critics did (your guilty pleasures) count extra, so broad comedies aren't drowned out by prestige picks.
+    const boost = new Map(seeds.map(s => { const crit = avgScore(s); return [s, crit != null && s.r * 10 - crit >= 15 ? 1.5 : 1]; }));   // a different mix of favourites each refresh
     const cand = new Map();
     const ok = (x, type) => {
       const yr = parseInt((x.release_date || x.first_air_date || '').slice(0, 4), 10);
       if (!yr || haveIds.has(type + ':' + x.id) || haveKeys.has(norm(x.title || x.name)) || prev.has(type + ':' + x.id)) return false;
       const it = {g: mapGenres(x.genre_ids), y: yr}, gi = x.genre_ids || [];
-      if (gi.some(g => g === 10751 || g === 10770 || g === 10762)) return false;   // family, TV movies, kids' shows
-      if (gi.includes(16) && !P.g.has('animation')) return false;                   // animation only when asked for
+      if (gi.some(g => g === 10770 || g === 10762)) return false;   // TV movies, kids' shows (small kids' films fail the "known" check)
       if ((x.vote_count || 0) < 300) return false;                                  // barely-seen films
       if (P.c.has('top') && !(x.vote_average >= 7.5)) return false;
       if (P.g.size && !P.g.has('christmas') && !it.g.some(k => P.g.has(k))) return false;
@@ -523,7 +530,7 @@ async function refreshSug(){
       (res.results || []).forEach((x, i) => {
         const t = x.media_type || type;
         if ((t !== 'movie' && t !== 'tv') || !ok(x, t)) return;
-        const k = t + ':' + x.id, w = (s.r - 6) * (1 - i / 40);
+        const k = t + ':' + x.id, w = (s.r - 6) * (1 - i / 40) * boost.get(s);
         const c = cand.get(k) || {x, type: t, w: 0, why: s.t, best: 0};
         c.w += w; if (w > c.best){ c.best = w; c.why = s.t; }
         cand.set(k, c);
@@ -532,7 +539,7 @@ async function refreshSug(){
     // Not enough? Top-rated films in the chosen categories.
     if (cand.size < 10){
       say('Adding top-rated ' + (label ? label.toLowerCase() + ' ' : '') + 'films…');
-      const params = {sort_by: 'vote_average.desc', 'vote_count.gte': 1500, without_genres: '10751,10770' + (P.g.has('animation') ? '' : ',16')};
+      const params = {sort_by: 'vote_average.desc', 'vote_count.gte': 1500, without_genres: '10770'};
       if (P.c.has('top')) params['vote_average.gte'] = 7.5;
       const gids = [...P.g].flatMap(k => OUR_TO_TMDB[k] || []);
       if (gids.length) params.with_genres = gids.join('|');
@@ -561,7 +568,8 @@ async function refreshSug(){
         const x = fromDetails(await tmdbDetails(c.type, c.x.id), c.type);
         if (c.type === 'movie' && x.runtime && x.runtime < 70) continue;   // shorts
         const o = await omdbFor(x);
-        if (!isAcclaimed(o, x)) continue;
+        if (!isKnown(o, x)) continue;                              // nobody's heard of it
+        if (P.c.has('top') && !isAcclaimed(o, x)) continue;        // High rated: critics/awards too
         const it = {id: uid(), tm: x.tm, t: x.t, y: x.y, dr: x.dr, g: x.g, p: x.p, tr: x.tr, po: x.po, why: c.why, aw: o && o.Awards && o.Awards !== 'N/A' ? o.Awards : ''};
         if (wantXmas && !it.g.includes('christmas')) it.g = it.g.concat('christmas').slice(-3);
         const sc = await ratingsFor(x); if (sc) it.sc = sc;
