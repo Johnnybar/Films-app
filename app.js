@@ -201,7 +201,7 @@ const groupOf = k => /^lang_/.test(k) ? 'l' : k === 'tv' || k === 'sug' || k ===
 // Within a row, any selected chip matches; across rows, every row with a selection must match.
 const isShow = f => /^tv:/.test(f.tm || '') || /\bseries\b/i.test(f.n || '');
 function matches(f, P){
-  if (P.c.has('tv') && !isShow(f)) return false;   // TV shows chip
+  if (P.c.has('tv') !== isShow(f)) return false;   // films only, unless the TV shows chip is on (then shows only)
   if (P.l && P.l.size && !P.l.has(langOf(f))) return false;
   if (P.c.has('sug') && f.src !== 's') return false;
   if (P.c.has('top') && !(avgScore(f) >= TOP_SCORE)) return false;
@@ -210,7 +210,7 @@ function matches(f, P){
   if (P.e.size && !(f.y && ERAS.some(([k,,fn]) => P.e.has(k) && fn(f.y)))) return false;
   return true;
 }
-const inCat = (f, k) => k === 'all' || matches(f, {c:new Set(groupOf(k)==='c'?[k]:[]), g:new Set(groupOf(k)==='g'?[k]:[]), e:new Set(groupOf(k)==='e'?[k]:[]), l:new Set(groupOf(k)==='l'?[k]:[])});
+const inCat = (f, k) => k === 'all' ? !isShow(f) : matches(f, {c:new Set(groupOf(k)==='c'?[k]:[]), g:new Set(groupOf(k)==='g'?[k]:[]), e:new Set(groupOf(k)==='e'?[k]:[]), l:new Set(groupOf(k)==='l'?[k]:[])});
 const TOP_SCORE = 75;
 const anyPicked = P => P.c.size + P.g.size + P.e.size + (P.l ? P.l.size : 0) > 0;
 S.links = S.links || [];
@@ -317,7 +317,7 @@ function render(){
 
   const chips = $('chips'); chips.innerHTML = ''; chips.style.display = '';
   const P = pick[tab], list = tab === 'todo' ? S.watchlist : S.watched;
-  const rows = tab === 'todo' ? [[['all','All'],['top','High rated'],['art','Arthouse'],['sug','Suggested'],['tv','TV shows']].concat(CHIP_GENRES), ERAS, LANGS] : [[['all','All']].concat(ERAS), LANGS];
+  const rows = tab === 'todo' ? [[['all','All'],['top','High rated'],['art','Arthouse'],['sug','Suggested'],['tv','TV shows']].concat(CHIP_GENRES), ERAS, LANGS] : [[['all','All'],['tv','TV shows']].concat(ERAS), LANGS];
   rows.forEach((row, ri) => {
     if (ri) chips.appendChild(el('span',{class:'sep'}));
     for (const [k,l] of row){
@@ -858,7 +858,7 @@ $('setSignOut').onclick = async () => { $('setDlg').close(); await signOut(auth)
 // ---- sign in and start ----
 const restoreY = restoreView();
 for (const t of ['todo','done']) pick[t].g.delete('animation');   // replaced by the two animation chips
-pick.done.c.clear(); for (const k of [...pick.todo.c]) if (!['sug','top','art','tv'].includes(k)) pick.todo.c.delete(k);
+for (const k of [...pick.done.c]) if (k !== 'tv') pick.done.c.delete(k); for (const k of [...pick.todo.c]) if (!['sug','top','art','tv'].includes(k)) pick.todo.c.delete(k);
 render();
 if (restoreY) requestAnimationFrame(() => window.scrollTo(0, restoreY));
 window.addEventListener('pagehide', saveView);
