@@ -41,13 +41,14 @@ async function tmdb(path, params){
   }
   throw {code: 'rate_limited'};
 }
-let omdbLimited = false;
+let omdbLimited = false, omdbBad = false;
 async function omdb(imdbId){
   if (!KEYS.omdb || !imdbId) return null;
   try {
     const r = await fetch('https://www.omdbapi.com/?i=' + encodeURIComponent(imdbId) + '&apikey=' + encodeURIComponent(KEYS.omdb));
     const d = await r.json();
     if (d && d.Response === 'False' && /limit/i.test(d.Error || '')) omdbLimited = true;   // daily allowance used up
+    if (d && d.Response === 'False' && /invalid api key|not activated/i.test(d.Error || '')) omdbLimited = omdbBad = true;   // key not working: treat like no OMDb, retry later
     return d && d.Response === 'True' ? d : null;
   } catch(e){ return null; }
 }
@@ -132,7 +133,7 @@ async function fillFilm(f, fixTitle){
     if (!f.sc || f.sc.ax){ const sc = await ratingsFor(x); if (sc) f.sc = sc; }
     else if (!f.rtx && KEYS.omdb){ omdbScores(await omdbFor(x), f.sc); if (x.t10) f.sc.t = x.t10; }   // adds Rotten Tomatoes to films scored earlier
     if (KEYS.omdb && !omdbLimited) f.rtx = 1;
-    if (x.anim){ f.age = ageOf(x, await omdbFor(x)); f.agex = 1; }
+    if (x.anim){ f.age = ageOf(x, await omdbFor(x)); if (!omdbLimited) f.agex = 1; }
     if (KEYS.omdb){   // for the Arthouse chip: acclaimed but not a mainstream hit
       const o = await omdbFor(x);
       if (o){ if (isArthouse(o, Object.assign({}, x, {y: f.y || x.y}))) f.art = 1; else delete f.art; }
@@ -155,6 +156,10 @@ async function commitFill(){
 let backfilling = false;
 async function backfill(){
   if (backfilling || !KEYS.tmdb) return;
+  if (!S.mig2){   // 6 Dec: the OMDb key wasn't working, so look up critics' scores, arthouse and age ratings again
+    for (const f of S.watchlist.concat(S.watched)){ if (!(f.sc && f.sc.rt != null)) delete f.rtx; delete f.ivx; delete f.agex; }
+    S.mig2 = S.mig1 = 1;
+  }
   if (!S.mig1){   // scores marked done on 6 Dec while OMDb's daily limit was used up: look them up again
     for (const f of S.watchlist.concat(S.watched)){ if (!(f.sc && f.sc.rt != null)) delete f.rtx; delete f.ivx; }
     S.mig1 = 1;
@@ -174,7 +179,7 @@ async function backfill(){
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
   backfilling = false;
-  commit(true); flash(omdbLimited ? 'OMDb’s daily limit is used up' : 'Posters and details up to date');
+  commit(true); flash(omdbLimited ? (omdbBad ? 'Your OMDb key isn’t working — check Settings' : 'OMDb’s daily limit is used up') : 'Posters and details up to date');
 }
 
 const openIds = new Set();
@@ -668,11 +673,11 @@ async function refreshSug(){
       } catch(e){ if (e.code === 'bad_key') throw e; }
     }
     sgBatches().last = {ts: today(), items, src: 'tmdb', label};   // one batch; the chips then filter it
-    $('sgMsg').textContent = omdbLimited ? 'OMDb’s daily limit is used up' : '';
+    $('sgMsg').textContent = omdbLimited ? (omdbBad ? 'Your OMDb key isn’t working — check Settings' : 'OMDb’s daily limit is used up') : '';
     commit();
   } catch(e){
     const c = (e && e.code) || '';
-    say(omdbLimited ? 'OMDb’s daily limit is used up' : c === 'bad_key' ? 'Your TMDB key isn’t working — check Settings.' : c === 'empty' ? 'Nothing new found for this combination. Try fewer filters.' : 'Couldn’t get suggestions. Check your connection and try Refresh again.');
+    say(omdbLimited ? (omdbBad ? 'Your OMDb key isn’t working — check Settings' : 'OMDb’s daily limit is used up') : c === 'bad_key' ? 'Your TMDB key isn’t working — check Settings.' : c === 'empty' ? 'Nothing new found for this combination. Try fewer filters.' : 'Couldn’t get suggestions. Check your connection and try Refresh again.');
   }
   sgBusy = false; $('sgRefresh').disabled = false; renderSug();
 }
@@ -830,6 +835,7 @@ $('setSave').onclick = async () => {
   try {
     if (KEYS.tmdb) await tmdb('/configuration');
     await setDoc(keysRef, KEYS);
+    omdbLimited = omdbBad = false; omdbCache.clear();
     $('setDlg').close(); flash('Settings saved');
     backfill();
   } catch(e){ $('setMsg').textContent = e && e.code === 'bad_key' ? 'TMDB didn’t accept that key — check it and try again.' : 'Couldn’t save — check your connection.'; }
