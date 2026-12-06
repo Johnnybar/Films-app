@@ -197,9 +197,11 @@ const CHIP_GENRES = GENRES.flatMap(g => g[0] === 'animation' ? [['anim_kids','An
 const genreHit = (f, k) => k === 'anim_kids' ? (f.g || []).includes('animation') && f.age === 'all'
   : k === 'anim_adult' ? (f.g || []).includes('animation') && f.age !== 'all'
   : (f.g || []).includes(k);
-const groupOf = k => /^lang_/.test(k) ? 'l' : k === 'sug' || k === 'top' || k === 'art' || CATS.some(c => c[0] === k) ? 'c' : CHIP_GENRES.some(g => g[0] === k) || GENRES.some(g => g[0] === k) ? 'g' : 'e';
+const groupOf = k => /^lang_/.test(k) ? 'l' : k === 'tv' || k === 'sug' || k === 'top' || k === 'art' || CATS.some(c => c[0] === k) ? 'c' : CHIP_GENRES.some(g => g[0] === k) || GENRES.some(g => g[0] === k) ? 'g' : 'e';
 // Within a row, any selected chip matches; across rows, every row with a selection must match.
+const isShow = f => /^tv:/.test(f.tm || '') || /\bseries\b/i.test(f.n || '');
 function matches(f, P){
+  if (P.c.has('tv') && !isShow(f)) return false;   // TV shows chip
   if (P.l && P.l.size && !P.l.has(langOf(f))) return false;
   if (P.c.has('sug') && f.src !== 's') return false;
   if (P.c.has('top') && !(avgScore(f) >= TOP_SCORE)) return false;
@@ -315,7 +317,7 @@ function render(){
 
   const chips = $('chips'); chips.innerHTML = ''; chips.style.display = '';
   const P = pick[tab], list = tab === 'todo' ? S.watchlist : S.watched;
-  const rows = tab === 'todo' ? [[['all','All'],['top','High rated'],['art','Arthouse'],['sug','Suggested']].concat(CHIP_GENRES), ERAS, LANGS] : [[['all','All']].concat(ERAS), LANGS];
+  const rows = tab === 'todo' ? [[['all','All'],['top','High rated'],['art','Arthouse'],['sug','Suggested'],['tv','TV shows']].concat(CHIP_GENRES), ERAS, LANGS] : [[['all','All']].concat(ERAS), LANGS];
   rows.forEach((row, ri) => {
     if (ri) chips.appendChild(el('span',{class:'sep'}));
     for (const [k,l] of row){
@@ -525,7 +527,7 @@ const sgPick = {c:new Set(), g:new Set(), e:new Set(), l:new Set()};
 let sgBusy = false;
 // Batches are kept per chip combination ('' = All), so switching back shows the last batch without reloading.
 const sgKey = () => [...sgPick.c].concat([...sgPick.g].sort(), [...sgPick.e].sort(), [...sgPick.l].sort()).join(',');
-const sgLabel = () => (sgPick.c.has('top') ? ['High rated'] : []).concat(sgPick.c.has('art') ? ['Arthouse'] : []).concat([...sgPick.g].map(k => (CHIP_GENRES.find(g => g[0] === k) || [])[1]), [...sgPick.e].map(k => (ERAS.find(e => e[0] === k) || [])[1]), [...sgPick.l].map(k => (LANGS.find(e => e[0] === k) || [])[1])).filter(Boolean).join(' · ');
+const sgLabel = () => (sgPick.c.has('tv') ? ['TV shows'] : []).concat(sgPick.c.has('top') ? ['High rated'] : []).concat(sgPick.c.has('art') ? ['Arthouse'] : []).concat([...sgPick.g].map(k => (CHIP_GENRES.find(g => g[0] === k) || [])[1]), [...sgPick.e].map(k => (ERAS.find(e => e[0] === k) || [])[1]), [...sgPick.l].map(k => (LANGS.find(e => e[0] === k) || [])[1])).filter(Boolean).join(' · ');
 function sgBatches(){
   if (!S.sugs) S.sugs = {};
   if (S.sug){ delete S.sug; }
@@ -595,11 +597,16 @@ async function refreshSug(){
       const artsy = scored.filter(f => f.r >= 8 && f.sc && (f.sc.mc >= 70 || f.sc.rt >= 90) && (!P.g.size || matches(f, PG))).sort(() => Math.random() - 0.5).slice(0, 24);
       if (artsy.length >= 3) seeds = artsy;
     }
+    if (P.c.has('tv')){   // shows lead to shows: start from your favourite series
+      const shows = scored.filter(f => /^tv:/.test(f.tm));
+      if (shows.length) seeds = shows.slice(0, 24);
+    }
     // Films you loved more than critics did (your guilty pleasures) count extra, so broad comedies aren't drowned out by prestige picks.
     const boost = new Map(seeds.map(s => { const crit = avgScore(s); return [s, crit != null && s.r * 10 - crit >= 15 ? 1.5 : 1]; }));   // a different mix of favourites each refresh
     const cand = new Map();
     const ok = (x, type) => {
       const yr = parseInt((x.release_date || x.first_air_date || '').slice(0, 4), 10);
+      if ((type === 'tv') !== P.c.has('tv')) return false;   // films only, unless the TV shows chip is on
       if (!yr || haveIds.has(type + ':' + x.id) || haveKeys.has(norm(x.title || x.name)) || prev.has(type + ':' + x.id)) return false;
       const it = {g: mapGenres(x.genre_ids), y: yr}, gi = x.genre_ids || [];
       if (P.l.size && !P.l.has(langOf({lang: x.original_language}))) return false;
@@ -646,9 +653,15 @@ async function refreshSug(){
         params['primary_release_date.gte'] = Math.min(...[...P.e].map(k => ERA_RANGE[k][0])) + '-01-01';
         params['primary_release_date.lte'] = Math.max(...[...P.e].map(k => ERA_RANGE[k][1])) + '-12-31';
       }
+      const dtype = P.c.has('tv') ? 'tv' : 'movie';
+      if (dtype === 'tv'){   // TV discover uses first-air dates and its own genre ids
+        for (const k of ['primary_release_date.gte','primary_release_date.lte']) if (params[k]){ params[k.replace('primary_release_date', 'first_air_date')] = params[k]; delete params[k]; }
+        if (params.with_genres) params.with_genres = params.with_genres.replace(/\b(28|12)\b/g, '10759').replace(/\b(878|14)\b/g, '10765');
+        delete params.with_companies;
+      }
       for (let page = 1; page <= 5 && cand.size < 60; page++){
-        const res = await tmdb('/discover/movie', Object.assign({page}, params));
-        for (const x of res.results || []) if (ok(x, 'movie') && !cand.has('movie:' + x.id)) cand.set('movie:' + x.id, {x, type: 'movie', w: 0.1 * x.vote_average / 10, why: '', fb: P.c.has('art') ? 'From an arthouse studio (A24, Neon, Mubi…)' : 'Popular, well-reviewed ' + (label ? label.toLowerCase() : 'pick')});
+        const res = await tmdb('/discover/' + dtype, Object.assign({page}, params));
+        for (const x of res.results || []) if (ok(x, dtype) && !cand.has(dtype + ':' + x.id)) cand.set(dtype + ':' + x.id, {x, type: dtype, w: 0.1 * x.vote_average / 10, why: '', fb: P.c.has('art') ? 'From an arthouse studio (A24, Neon, Mubi…)' : 'Popular, well-reviewed ' + (label ? label.toLowerCase() : 'pick')});
         if (page >= (res.total_pages || 1)) break;
       }
     }
@@ -691,7 +704,7 @@ function renderSug(){
   $('sgRefresh').textContent = '↻ Find picks';
   const ch = $('sgChips'); ch.innerHTML = '';
   const grp = k => sgPick[groupOf(k)];
-  [[['all','All'],['top','High rated'],['art','Arthouse']].concat(CHIP_GENRES), ERAS, LANGS].forEach((row, ri) => {
+  [[['all','All'],['top','High rated'],['art','Arthouse'],['tv','TV shows']].concat(CHIP_GENRES), ERAS, LANGS].forEach((row, ri) => {
     if (ri) ch.appendChild(el('span', {class:'sep'}));
     for (const [k,l] of row){
       const on = k === 'all' ? !key : grp(k).has(k);
@@ -845,7 +858,7 @@ $('setSignOut').onclick = async () => { $('setDlg').close(); await signOut(auth)
 // ---- sign in and start ----
 const restoreY = restoreView();
 for (const t of ['todo','done']) pick[t].g.delete('animation');   // replaced by the two animation chips
-pick.done.c.clear(); for (const k of [...pick.todo.c]) if (k !== 'sug' && k !== 'top' && k !== 'art') pick.todo.c.delete(k);
+pick.done.c.clear(); for (const k of [...pick.todo.c]) if (!['sug','top','art','tv'].includes(k)) pick.todo.c.delete(k);
 render();
 if (restoreY) requestAnimationFrame(() => window.scrollTo(0, restoreY));
 window.addEventListener('pagehide', saveView);
