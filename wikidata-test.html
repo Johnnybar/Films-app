@@ -22,6 +22,13 @@ async function sparql(q){
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return (await r.json()).results.bindings;
 }
+// Looking awards up by name inside the query was too slow (timeouts), so first find each award's Wikidata id with the quick search API.
+async function findId(label){
+  const r = await fetch('https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&language=en&type=item&limit=1&origin=*&search=' + encodeURIComponent(label));
+  const d = await r.json(); const hit = (d.search || [])[0];
+  return hit ? {id: hit.id, desc: (hit.label || '') + ' — ' + (hit.description || '')} : null;
+}
+const wait = ms => new Promise(r => setTimeout(r, ms));
 document.getElementById('go').onclick = async () => {
   out.innerHTML = '';
   add('p', 'Running… this can take up to a minute.', 'm');
@@ -29,21 +36,25 @@ document.getElementById('go').onclick = async () => {
   for (const label of AWARDS){
     const h = add('h2', label);
     try {
+      const a = await findId(label);
+      if (!a){ add('div', 'Award not found on Wikidata', 'no'); continue; }
+      add('div', a.id + ' · ' + a.desc, 'm');
       const rows = await sparql(`SELECT DISTINCT ?film ?filmLabel ?tmdb ?year ?won WHERE {
-        ?award rdfs:label ${JSON.stringify(label)}@en.
-        { ?film p:P166/ps:P166 ?award. BIND(true AS ?won) } UNION { ?film p:P1411/ps:P1411 ?award. BIND(false AS ?won) }
+        { ?film wdt:P166 wd:${a.id}. BIND(true AS ?won) } UNION { ?film wdt:P1411 wd:${a.id}. BIND(false AS ?won) }
         ?film wdt:P4947 ?tmdb.
         OPTIONAL { ?film wdt:P577 ?date. BIND(YEAR(?date) AS ?year) }
         SERVICE wikibase:label { bd:serviceParam wikibase:language "en". } }`);
       const films = new Map();
-      for (const b of rows){ const k = b.tmdb.value; if (!films.has(k)) films.set(k, {t: b.filmLabel.value, y: +(b.year && b.year.value) || 0, won: b.won.value === 'true'}); }
+      for (const b of rows){ const k = b.tmdb.value; const f = films.get(k); const y = +(b.year && b.year.value) || 0;
+        if (!f) films.set(k, {t: b.filmLabel.value, y, won: b.won.value === 'true'}); else { if (y && (!f.y || y < f.y)) f.y = y; if (b.won.value === 'true') f.won = true; } }
       for (const [k,f] of films) all.set(k, f);
       const ys = [...films.values()].map(f => f.y).filter(Boolean);
       const recent = [...films.values()].filter(f => f.y >= 2022).length;
-      add('div', films.size ? `${films.size} films with a TMDB id · newest year ${Math.max(...ys)} · ${recent} from 2022 on` : 'Nothing found (label may differ on Wikidata)', films.size ? 'ok' : 'no');
+      add('div', films.size ? `${films.size} films with a TMDB id · newest ${Math.max(...ys)} · ${recent} from 2022 on` : 'No films found', films.size ? 'ok' : 'no');
       const ul = add('ul', '');
-      [...films.values()].sort((a,b) => b.y - a.y).slice(0, 4).forEach(f => { const li = document.createElement('li'); li.textContent = `${f.t} (${f.y || '?'})${f.won ? ' — won' : ''}`; ul.appendChild(li); });
+      [...films.values()].sort((a,b) => b.y - a.y).slice(0, 4).forEach(f => { const li = document.createElement('li'); li.textContent = `${f.t} (${f.y || '?'})${f.won ? ' — won' : ' — in competition'}`; ul.appendChild(li); });
     } catch(e){ add('div', 'Failed: ' + e.message, 'no'); }
+    await wait(600);   // be gentle with Wikidata
   }
   add('h2', 'Total: ' + all.size + ' different films');
   add('h2', 'Your examples');
