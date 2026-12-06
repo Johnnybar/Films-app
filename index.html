@@ -117,6 +117,7 @@ dialog:not(#poDlg){margin-top:calc(env(safe-area-inset-top) + 12px);max-height:c
 </style>
 </head>
 <body class="signed-out">
+<script>try { if (localStorage.getItem('films-signed-in')) document.body.classList.remove('signed-out'); } catch(e) {}</script>
 <div class="wrap">
   <header><h1>Films</h1><span id="status"></span></header>
   <div id="gate"><h1>Films</h1><p>Sign in to see your lists.</p><button class="btn primary" id="signInBtn">Sign in with Google</button><div class="meta" id="signMsg"></div></div>

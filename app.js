@@ -712,6 +712,8 @@ getRedirectResult(auth).catch(() => {});
 onAuthStateChanged(auth, async u => {
   user = u;
   document.body.classList.toggle('signed-out', !u);
+  // Remembered so the next launch opens straight into your lists instead of flashing the sign-in screen.
+  try { u ? localStorage.setItem('films-signed-in', '1') : localStorage.removeItem('films-signed-in'); } catch(e) {}
   if (!u){ stateRef = keysRef = null; return; }
   stateRef = doc(db, 'users', u.uid, 'data', 'films');
   keysRef = doc(db, 'users', u.uid, 'data', 'keys');
