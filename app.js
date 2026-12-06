@@ -77,17 +77,28 @@ function fromDetails(d, type){
     g: mapGenres((d.genres || []).map(x => x.id)), tr, po: d.poster_path || null,
     t10: d.vote_count >= 20 ? Math.round(d.vote_average * 10) : null,
     imdb: (d.external_ids && d.external_ids.imdb_id) || d.imdb_id || null,
+    runtime: d.runtime || (d.episode_run_time || [])[0] || null, votes: d.vote_count || 0,
   };
+}
+const omdbCache = new Map();
+async function omdbFor(x){
+  if (!x.imdb || !KEYS.omdb) return null;
+  if (!omdbCache.has(x.imdb)) omdbCache.set(x.imdb, await omdb(x.imdb));
+  return omdbCache.get(x.imdb);
+}
+function omdbScores(o, sc){
+  if (!o) return sc;
+  const i = parseFloat(o.imdbRating), mc = parseInt(o.Metascore, 10);
+  const rt = ((o.Ratings || []).find(r => r.Source === 'Rotten Tomatoes') || {}).Value;
+  if (i > 0) sc.i = Math.round(i * 10);
+  if (mc > 0) sc.mc = mc;
+  if (rt && parseInt(rt, 10) >= 0) sc.rt = parseInt(rt, 10);
+  return sc;
 }
 async function ratingsFor(x){
   const sc = {};
   if (x.t10) sc.t = x.t10;
-  const o = await omdb(x.imdb);
-  if (o){
-    const i = parseFloat(o.imdbRating), mc = parseInt(o.Metascore, 10);
-    if (i > 0) sc.i = Math.round(i * 10);
-    if (mc > 0) sc.mc = mc;
-  }
+  omdbScores(await omdbFor(x), sc);
   return Object.keys(sc).length ? sc : null;
 }
 // Fills a film's missing details from TMDB. fixTitle: also correct the spelling (only for films you just added).
@@ -106,12 +117,14 @@ async function fillFilm(f, fixTitle){
     if (!f.tr && x.tr) f.tr = x.tr;
     if (x.po) f.po = x.po;
     if (!f.sc || f.sc.ax){ const sc = await ratingsFor(x); if (sc) f.sc = sc; }
+    else if (!f.rtx && KEYS.omdb){ omdbScores(await omdbFor(x), f.sc); if (x.t10) f.sc.t = x.t10; }   // adds Rotten Tomatoes to films scored earlier
+    if (KEYS.omdb) f.rtx = 1;
   } catch(e){
     if (e && (e.code === 'no_key' || e.code === 'bad_key')) throw e;
     /* network hiccup: leave it, it's retried next time */
   }
 }
-const needsFill = f => f.tm === undefined || (f.sc && f.sc.ax);
+const needsFill = f => f.tm === undefined || (f.sc && f.sc.ax) || (f.tm && KEYS.omdb && !f.rtx);
 async function commitFill(){
   const pend = S.watchlist.concat(S.watched).filter(f => f.pp);
   if (!pend.length || !KEYS.tmdb){ pend.forEach(f => delete f.pp); commit(); return; }
@@ -173,7 +186,9 @@ function trailerURL(f){
   return 'https://www.youtube.com/results?search_query=' + encodeURIComponent(f.t + ' ' + (f.y||'') + ' official trailer');
 }
 function avgScore(f){
-  const v = f.sc ? ['i','mc','t'].map(k => f.sc[k]).filter(x => typeof x === 'number') : [];
+  // IMDb, Metacritic and Rotten Tomatoes; TMDB's own score (fan votes, often inflated) only when none of those exist.
+  let v = f.sc ? ['i','mc','rt'].map(k => f.sc[k]).filter(x => typeof x === 'number') : [];
+  if (!v.length && f.sc && typeof f.sc.t === 'number') v = [f.sc.t];
   return v.length ? Math.round(v.reduce((a,b) => a+b, 0) / v.length) : null;
 }
 function parseYT(v){
@@ -302,6 +317,7 @@ function render(){
         const parts = [];
         if (f.sc.i != null) parts.push('IMDb ' + (f.sc.i/10).toFixed(1));
         if (f.sc.mc != null) parts.push('Metacritic ' + f.sc.mc);
+        if (f.sc.rt != null) parts.push('Rotten Tomatoes ' + f.sc.rt + '%');
         if (f.sc.t != null) parts.push('TMDB ' + (f.sc.t/10).toFixed(1));
         more.appendChild(el('div', {class:'m2', text: 'Reviews ' + (f.sc.ax ? '≈' : '') + avgScore(f) + '/100 · ' + parts.join(' · ') + (f.sc.ax ? ' · approximate' : '')}));
       }
@@ -458,6 +474,16 @@ function openSuggest(){
   $('sgMsg').textContent = '';
   renderSug(); $('sgDlg').showModal();   // nothing loads until you tap Get picks / Refresh
 }
+// Critics' and awards' bar for suggestions: a strong Metacritic or Rotten Tomatoes score, or real awards recognition.
+function isAcclaimed(o, x){
+  if (!o) return x.votes >= 2000 && x.t10 >= 72;   // no OMDb key: fall back to widely-seen, well-rated films
+  const mc = parseInt(o.Metascore, 10), rt = parseInt(((o.Ratings || []).find(r => r.Source === 'Rotten Tomatoes') || {}).Value, 10);
+  const aw = o.Awards || '', wins = parseInt((aw.match(/(\d+) wins?/) || [])[1] || '0', 10);
+  const votes = parseInt(String(o.imdbVotes || '0').replace(/,/g, ''), 10);
+  if (votes < 5000) return false;                                    // too obscure to judge
+  if (/Won \d+ Oscars?|Nominated for \d+ Oscars?|Won \d+ BAFTA|Golden Globe/i.test(aw)) return true;
+  return mc >= 70 || rt >= 88 || wins >= 10;
+}
 const ERA_RANGE = {new: [2024, 2100], '10s': [2010, 2023], '00s': [2000, 2009], old: [1880, 1999]};
 let xmasKeyword = null;
 async function refreshSug(){
@@ -478,7 +504,10 @@ async function refreshSug(){
     const ok = (x, type) => {
       const yr = parseInt((x.release_date || x.first_air_date || '').slice(0, 4), 10);
       if (!yr || haveIds.has(type + ':' + x.id) || haveKeys.has(norm(x.title || x.name)) || prev.has(type + ':' + x.id)) return false;
-      const it = {g: mapGenres(x.genre_ids), y: yr};
+      const it = {g: mapGenres(x.genre_ids), y: yr}, gi = x.genre_ids || [];
+      if (gi.some(g => g === 10751 || g === 10770 || g === 10762)) return false;   // family, TV movies, kids' shows
+      if (gi.includes(16) && !P.g.has('animation')) return false;                   // animation only when asked for
+      if ((x.vote_count || 0) < 300) return false;                                  // barely-seen films
       if (P.c.has('top') && !(x.vote_average >= 7.5)) return false;
       if (P.g.size && !P.g.has('christmas') && !it.g.some(k => P.g.has(k))) return false;
       if (P.e.size && ![...P.e].some(k => yr >= ERA_RANGE[k][0] && yr <= ERA_RANGE[k][1])) return false;
@@ -490,6 +519,7 @@ async function refreshSug(){
       say('Looking at films like your favourites… ' + (++n) + ' of ' + seeds.length);
       const [type, id] = s.tm.split(':');
       let res; try { res = await tmdb('/' + type + '/' + id + '/recommendations'); } catch(e){ if (e.code === 'bad_key') throw e; continue; }
+      if (res.total_pages > 1){ try { const r2 = await tmdb('/' + type + '/' + id + '/recommendations', {page: 2}); res.results = (res.results || []).concat(r2.results || []); } catch(e){} }
       (res.results || []).forEach((x, i) => {
         const t = x.media_type || type;
         if ((t !== 'movie' && t !== 'tv') || !ok(x, t)) return;
@@ -502,7 +532,7 @@ async function refreshSug(){
     // Not enough? Top-rated films in the chosen categories.
     if (cand.size < 10){
       say('Adding top-rated ' + (label ? label.toLowerCase() + ' ' : '') + 'films…');
-      const params = {sort_by: 'vote_average.desc', 'vote_count.gte': 300};
+      const params = {sort_by: 'vote_average.desc', 'vote_count.gte': 1500, without_genres: '10751,10770' + (P.g.has('animation') ? '' : ',16')};
       if (P.c.has('top')) params['vote_average.gte'] = 7.5;
       const gids = [...P.g].flatMap(k => OUR_TO_TMDB[k] || []);
       if (gids.length) params.with_genres = gids.join('|');
@@ -515,21 +545,24 @@ async function refreshSug(){
         params['primary_release_date.gte'] = Math.min(...[...P.e].map(k => ERA_RANGE[k][0])) + '-01-01';
         params['primary_release_date.lte'] = Math.max(...[...P.e].map(k => ERA_RANGE[k][1])) + '-12-31';
       }
-      for (let page = 1; page <= 5 && cand.size < 25; page++){
+      for (let page = 1; page <= 5 && cand.size < 40; page++){
         const res = await tmdb('/discover/movie', Object.assign({page}, params));
         for (const x of res.results || []) if (ok(x, 'movie') && !cand.has('movie:' + x.id)) cand.set('movie:' + x.id, {x, type: 'movie', w: x.vote_average / 10, why: ''});
         if (page >= (res.total_pages || 1)) break;
       }
     }
-    const top = [...cand.values()].sort((a,b) => b.w - a.w || b.x.vote_average - a.x.vote_average).slice(0, 10);
+    const top = [...cand.values()].sort((a,b) => b.w - a.w || b.x.vote_average - a.x.vote_average).slice(0, 40);
     if (!top.length) throw {code: 'empty'};
     const items = [];
-    for (let i = 0; i < top.length; i++){
-      say('Getting details… ' + (i + 1) + ' of ' + top.length);
+    for (let i = 0; i < top.length && items.length < 10; i++){
+      say('Checking reviews and awards… ' + items.length + ' of 10 found');
       const c = top[i];
       try {
         const x = fromDetails(await tmdbDetails(c.type, c.x.id), c.type);
-        const it = {id: uid(), tm: x.tm, t: x.t, y: x.y, dr: x.dr, g: x.g, p: x.p, tr: x.tr, po: x.po, why: c.why};
+        if (c.type === 'movie' && x.runtime && x.runtime < 70) continue;   // shorts
+        const o = await omdbFor(x);
+        if (!isAcclaimed(o, x)) continue;
+        const it = {id: uid(), tm: x.tm, t: x.t, y: x.y, dr: x.dr, g: x.g, p: x.p, tr: x.tr, po: x.po, why: c.why, aw: o && o.Awards && o.Awards !== 'N/A' ? o.Awards : ''};
         if (wantXmas && !it.g.includes('christmas')) it.g = it.g.concat('christmas').slice(-3);
         const sc = await ratingsFor(x); if (sc) it.sc = sc;
         if (!matches(it, P)) continue;   // the full details didn't fit the chosen categories after all
@@ -575,6 +608,7 @@ function renderSug(){
     const meta = [it.y, avgScore(it) != null ? 'Reviews ' + (it.sc.ax ? '≈' : '') + avgScore(it) : '', (it.g || []).map(x => GENRE1[x]).join(', ')].filter(Boolean).join(' · ');
     const more = el('div', {class:'more', style:'display:none'}, el('div', {text: it.p || 'No premise.'}),
       it.dr ? el('div', {class:'m2', text: (/^created by/i.test(it.dr) ? '' : 'Directed by ') + it.dr}) : null,
+      it.aw ? el('div', {class:'m2', text: '🏆 ' + it.aw}) : null,
       el('div', {class:'m2'}, el('a', {href: trailerURL(it), target:'_blank', rel:'noopener', text:'▶ Trailer'})));
     const info = el('div', {style:'flex:1;min-width:0;cursor:pointer', onclick: () => { more.style.display = more.style.display === 'none' ? '' : 'none'; }},
       el('div', {class:'title', text: it.t}), el('div', {class:'meta', text: meta}),
