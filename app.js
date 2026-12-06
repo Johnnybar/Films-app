@@ -290,7 +290,7 @@ function render(){
         : el('button', {class:'unrated', onclick: () => openRate(f,'edit'), text: f.s || 'Rate'});
       acts.append(sc, trailer, el('button', {class:'ed', title:'Edit', 'aria-label':'Edit', onclick: () => openFilmDlg(f, 'watched')}, '✎'));
     }
-    const po = f.po ? el('img', {class:'po', src: posterURL(f), alt:'', loading:'lazy'}) : el('div', {class:'po'});
+    const po = f.po ? el('img', {class:'po tap', src: posterURL(f), alt:'Poster of ' + f.t, loading:'lazy', onclick: () => showPoster(f)}) : el('div', {class:'po'});
     const li = el('li', {class:'film' + (openIds.has(f.id) ? ' open' : '')}, po, info, acts);
     info.setAttribute('role','button'); info.setAttribute('tabindex','0'); info.setAttribute('aria-expanded', openIds.has(f.id));
     const buildMore = () => {
@@ -576,7 +576,7 @@ function renderSug(){
       : el('div', {style:'display:flex;flex-direction:column;gap:6px'},
           el('button', {class:'btn small primary', text:'+ Add', onclick: () => addSuggestion(it)}),
           el('button', {class:'btn small', text:'✓ Seen it', onclick: () => openRate({id: uid(), t: it.t, y: it.y, g: it.g || [], p: it.p || '', tr: it.tr || null, tm: it.tm, po: it.po, dr: it.dr || '', sc: it.sc ? Object.assign({}, it.sc) : undefined, sid: it.id, r: null}, 'move')}));
-    const po = it.po ? el('img', {class:'po', src: posterURL(it), alt:'', loading:'lazy'}) : el('div', {class:'po'});
+    const po = it.po ? el('img', {class:'po tap', src: posterURL(it), alt:'Poster of ' + it.t, loading:'lazy', onclick: () => showPoster(it)}) : el('div', {class:'po'});
     ul.appendChild(el('li', {class:'film'}, po, info, btns, more));
   }
 }
@@ -590,6 +590,14 @@ function addSuggestion(it){
 $('sgBtn').onclick = openSuggest;
 $('sgRefresh').onclick = refreshSug;
 $('sgClose').onclick = () => $('sgDlg').close();
+
+// ---- poster preview: tap a poster to see it large, tap anywhere to close ----
+function showPoster(f){
+  $('poImg').src = posterURL(f, 'w780');
+  $('poCap').textContent = f.t + (f.y ? ' (' + f.y + ')' : '');
+  $('poDlg').showModal();
+}
+$('poDlg').onclick = () => $('poDlg').close();
 
 // ---- saving to Firestore (no page reloads) ----
 function flash(msg){ $('status').textContent = msg; }
