@@ -537,7 +537,7 @@ async function refreshSug(){
       });
     }
     // Not enough? Top-rated films in the chosen categories.
-    if (cand.size < 10){
+    if (cand.size < 15){
       say('Adding top-rated ' + (label ? label.toLowerCase() + ' ' : '') + 'films…');
       const params = {sort_by: 'vote_average.desc', 'vote_count.gte': 1500, without_genres: '10770'};
       if (P.c.has('top')) params['vote_average.gte'] = 7.5;
@@ -552,17 +552,17 @@ async function refreshSug(){
         params['primary_release_date.gte'] = Math.min(...[...P.e].map(k => ERA_RANGE[k][0])) + '-01-01';
         params['primary_release_date.lte'] = Math.max(...[...P.e].map(k => ERA_RANGE[k][1])) + '-12-31';
       }
-      for (let page = 1; page <= 5 && cand.size < 40; page++){
+      for (let page = 1; page <= 5 && cand.size < 60; page++){
         const res = await tmdb('/discover/movie', Object.assign({page}, params));
         for (const x of res.results || []) if (ok(x, 'movie') && !cand.has('movie:' + x.id)) cand.set('movie:' + x.id, {x, type: 'movie', w: x.vote_average / 10, why: ''});
         if (page >= (res.total_pages || 1)) break;
       }
     }
-    const top = [...cand.values()].sort((a,b) => b.w - a.w || b.x.vote_average - a.x.vote_average).slice(0, 40);
+    const top = [...cand.values()].sort((a,b) => b.w - a.w || b.x.vote_average - a.x.vote_average).slice(0, 60);
     if (!top.length) throw {code: 'empty'};
     const items = [];
-    for (let i = 0; i < top.length && items.length < 10; i++){
-      say('Checking reviews and awards… ' + items.length + ' of 10 found');
+    for (let i = 0; i < top.length && items.length < 15; i++){
+      say('Checking reviews and awards… ' + items.length + ' of 15 found');
       const c = top[i];
       try {
         const x = fromDetails(await tmdbDetails(c.type, c.x.id), c.type);
