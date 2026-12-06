@@ -108,6 +108,7 @@ footer .btn{font-size:12px;color:var(--muted)}
 body.signed-out #gate{display:flex}body.signed-out .app{display:none}
 #gate h1{font-size:34px}#gate p{color:var(--muted);max-width:300px;margin:0}
 dialog:not(#poDlg){margin-top:calc(env(safe-area-inset-top) + 12px);max-height:calc(70dvh - env(safe-area-inset-top))}
+#pager{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;margin:14px 0 4px}#pager select{width:auto;padding-right:36px}#pager .btn[disabled]{opacity:.4}
 .po.tap{cursor:zoom-in}
 #poDlg{background:none;border:0;padding:0;margin:auto;width:auto;max-width:94vw;max-height:94dvh;overflow:visible;align-items:center;cursor:zoom-out}
 #poDlg::backdrop{background:rgba(0,0,0,.85)}
@@ -134,6 +135,7 @@ dialog:not(#poDlg){margin-top:calc(env(safe-area-inset-top) + 12px);max-height:c
   </div>
   <div class="chips" id="chips"></div>
   <ul id="list"></ul>
+  <div id="pager"></div>
   <div class="links" id="links"></div>
   <footer>
     <button class="btn" id="backupBtn">Backup / restore</button>
