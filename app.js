@@ -504,7 +504,7 @@ function isArthouse(o, x){
   const mc = parseInt(o.Metascore, 10), rt = parseInt(((o.Ratings || []).find(r => r.Source === 'Rotten Tomatoes') || {}).Value, 10);
   const votes = parseInt(String(o.imdbVotes || '0').replace(/,/g, ''), 10);
   const recent = x.y && x.y >= new Date().getFullYear() - 1;
-  return (mc >= 70 || rt >= 90) && votes >= (recent ? 2000 : 5000) && votes <= 250000;
+  return (mc >= 65 || rt >= 85) && votes >= (recent ? 2000 : 5000) && votes <= 250000;   // either critics' score is enough (many foreign films have no Metacritic)
 }
 // "High rated" chip: critics' and awards' bar on top of that.
 function isAcclaimed(o, x){
