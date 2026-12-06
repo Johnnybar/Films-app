@@ -303,7 +303,7 @@ function renderPager(total, pages){
     const prev = el('button', {class:'btn', text:'‹ Prev', onclick: () => go(-1)}); prev.disabled = page[tab] <= 1;
     const next = el('button', {class:'btn', text:'Next ›', onclick: () => go(1)}); next.disabled = page[tab] >= pages;
     pg.appendChild(prev); pg.appendChild(el('span', {class:'meta', text: 'Page ' + page[tab] + ' of ' + pages})); pg.appendChild(next);
-  } else pg.appendChild(el('span', {class:'meta', text: total + (total === 1 ? ' film' : ' films')}));
+  }
   pg.appendChild(size);
 }
 function render(){
@@ -346,6 +346,9 @@ function render(){
   const ps = pageSize[tab], pages = ps ? Math.max(1, Math.ceil(items.length / ps)) : 1;
   page[tab] = Math.min(Math.max(1, page[tab] || 1), pages);
   renderPager(items.length, pages);
+  // How many match the current filters and search, across all pages.
+  const isTv = P.c.has('tv');
+  $('found').textContent = items.length + ' ' + (isTv ? (items.length === 1 ? 'show' : 'shows') : (items.length === 1 ? 'film' : 'films')) + ' found';
   if (!items.length){ ul.appendChild(el('li',{class:'empty', text: q ? 'No matches.' : (tab==='todo' ? 'Nothing waiting — add a film.' : 'Nothing watched yet.')})); return; }
 
   for (const f of ps ? items.slice((page[tab] - 1) * ps, page[tab] * ps) : items){
