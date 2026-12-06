@@ -177,11 +177,12 @@ const CHIP_GENRES = GENRES.flatMap(g => g[0] === 'animation' ? [['anim_kids','An
 const genreHit = (f, k) => k === 'anim_kids' ? (f.g || []).includes('animation') && f.age === 'all'
   : k === 'anim_adult' ? (f.g || []).includes('animation') && f.age !== 'all'
   : (f.g || []).includes(k);
-const groupOf = k => k === 'sug' || k === 'top' || CATS.some(c => c[0] === k) ? 'c' : CHIP_GENRES.some(g => g[0] === k) || GENRES.some(g => g[0] === k) ? 'g' : 'e';
+const groupOf = k => k === 'sug' || k === 'top' || k === 'art' || CATS.some(c => c[0] === k) ? 'c' : CHIP_GENRES.some(g => g[0] === k) || GENRES.some(g => g[0] === k) ? 'g' : 'e';
 // Within a row, any selected chip matches; across rows, every row with a selection must match.
 function matches(f, P){
   if (P.c.has('sug') && f.src !== 's') return false;
-  if (P.c.has('top') && !(avgScore(f) >= TOP_SCORE)) return false;   // High rated: average review score 75+/100
+  if (P.c.has('top') && !(avgScore(f) >= TOP_SCORE)) return false;
+  if (P.c.has('art') && !f.art) return false;   // suggestions only: acclaimed, off-the-mainstream films   // High rated: average review score 75+/100
   if (P.g.size && ![...P.g].some(k => genreHit(f, k))) return false;
   if (P.e.size && !(f.y && ERAS.some(([k,,fn]) => P.e.has(k) && fn(f.y)))) return false;
   return true;
@@ -479,7 +480,7 @@ const sgPick = {c:new Set(), g:new Set(), e:new Set()};
 let sgBusy = false;
 // Batches are kept per chip combination ('' = All), so switching back shows the last batch without reloading.
 const sgKey = () => [...sgPick.c].concat([...sgPick.g].sort()).concat([...sgPick.e].sort()).join(',');
-const sgLabel = () => (sgPick.c.has('top') ? ['High rated'] : []).concat([...sgPick.g].map(k => (CHIP_GENRES.find(g => g[0] === k) || [])[1]), [...sgPick.e].map(k => (ERAS.find(e => e[0] === k) || [])[1])).filter(Boolean).join(' · ');
+const sgLabel = () => (sgPick.c.has('top') ? ['High rated'] : []).concat(sgPick.c.has('art') ? ['Arthouse'] : []).concat([...sgPick.g].map(k => (CHIP_GENRES.find(g => g[0] === k) || [])[1]), [...sgPick.e].map(k => (ERAS.find(e => e[0] === k) || [])[1])).filter(Boolean).join(' · ');
 function sgBatches(){
   if (!S.sugs) S.sugs = {};
   if (S.sug){ delete S.sug; }
@@ -496,6 +497,14 @@ function isKnown(o, x){
   if (!o) return x.votes >= (recent ? 500 : 2000);   // no OMDb key: TMDB vote count instead
   const votes = parseInt(String(o.imdbVotes || '0').replace(/,/g, ''), 10);
   return votes >= (recent ? 15000 : 50000);
+}
+// "Arthouse" chip: critics love it, but it isn't a mainstream hit (think The Square, Monos, Another Round, Dream Scenario).
+function isArthouse(o, x){
+  if (!o) return x.t10 >= 70 && x.votes >= 150 && x.votes <= 4000;
+  const mc = parseInt(o.Metascore, 10), rt = parseInt(((o.Ratings || []).find(r => r.Source === 'Rotten Tomatoes') || {}).Value, 10);
+  const votes = parseInt(String(o.imdbVotes || '0').replace(/,/g, ''), 10);
+  const recent = x.y && x.y >= new Date().getFullYear() - 1;
+  return (mc >= 70 || rt >= 90) && votes >= (recent ? 2000 : 5000) && votes <= 250000;
 }
 // "High rated" chip: critics' and awards' bar on top of that.
 function isAcclaimed(o, x){
@@ -525,6 +534,10 @@ async function refreshSug(){
     const PG = {c: new Set(), g: P.g, e: new Set()};
     const inGenre = P.g.size ? scored.filter(f => f.r >= 7 && matches(f, PG)).slice(0, 18) : [];
     if (inGenre.length >= 3) seeds = inGenre.concat(seeds.filter(f => !inGenre.includes(f)).slice(0, 24 - inGenre.length));
+    if (P.c.has('art')){   // Arthouse: start from your favourites that critics loved too
+      const artsy = scored.filter(f => f.r >= 8 && f.sc && (f.sc.mc >= 70 || f.sc.rt >= 90) && (!P.g.size || matches(f, PG))).sort(() => Math.random() - 0.5).slice(0, 24);
+      if (artsy.length >= 3) seeds = artsy;
+    }
     // Films you loved more than critics did (your guilty pleasures) count extra, so broad comedies aren't drowned out by prestige picks.
     const boost = new Map(seeds.map(s => { const crit = avgScore(s); return [s, crit != null && s.r * 10 - crit >= 15 ? 1.5 : 1]; }));   // a different mix of favourites each refresh
     const cand = new Map();
@@ -533,7 +546,8 @@ async function refreshSug(){
       if (!yr || haveIds.has(type + ':' + x.id) || haveKeys.has(norm(x.title || x.name)) || prev.has(type + ':' + x.id)) return false;
       const it = {g: mapGenres(x.genre_ids), y: yr}, gi = x.genre_ids || [];
       if (gi.some(g => g === 10770 || g === 10762)) return false;   // TV movies, kids' shows (small kids' films fail the "known" check)
-      if ((x.vote_count || 0) < 300) return false;                                  // barely-seen films
+      if ((x.vote_count || 0) < (P.c.has('art') ? 100 : 300)) return false;      // barely-seen films
+      if (P.c.has('art') && (x.vote_count || 0) > 12000) return false;             // arthouse: skip the big hits
       if (P.c.has('top') && !(x.vote_average >= 7.5)) return false;
       if (P.g.size && !P.g.has('christmas') && ![...P.g].some(k => /^anim_/.test(k) ? it.g.includes('animation') : it.g.includes(k))) return false;
       if (P.e.size && ![...P.e].some(k => yr >= ERA_RANGE[k][0] && yr <= ERA_RANGE[k][1])) return false;
@@ -560,7 +574,9 @@ async function refreshSug(){
     if (cand.size < 15){
       say('Adding popular, well-reviewed ' + (label ? label.toLowerCase() + ' ' : '') + 'films…');
       // Backup when your favourites don't lead to enough: widely seen and well reviewed, not TMDB's fan-score top list.
-      const params = {sort_by: 'vote_count.desc', 'vote_count.gte': 1000, 'vote_average.gte': P.c.has('top') ? 7.3 : 6.6, without_genres: '10770'};
+      const params = P.c.has('art')
+        ? {sort_by: 'vote_average.desc', 'vote_count.gte': 150, 'vote_count.lte': 6000, 'vote_average.gte': 7, without_genres: '10770,10751'}
+        : {sort_by: 'vote_count.desc', 'vote_count.gte': 1000, 'vote_average.gte': P.c.has('top') ? 7.3 : 6.6, without_genres: '10770'};
       const gids = [...P.g].flatMap(k => OUR_TO_TMDB[k] || []);
       if (gids.length) params.with_genres = gids.join('|');
       if (wantXmas){
@@ -574,7 +590,7 @@ async function refreshSug(){
       }
       for (let page = 1; page <= 5 && cand.size < 60; page++){
         const res = await tmdb('/discover/movie', Object.assign({page}, params));
-        for (const x of res.results || []) if (ok(x, 'movie') && !cand.has('movie:' + x.id)) cand.set('movie:' + x.id, {x, type: 'movie', w: 0.1 * x.vote_average / 10, why: '', fb: 'Popular, well-reviewed ' + (label ? label.toLowerCase() : 'pick')});
+        for (const x of res.results || []) if (ok(x, 'movie') && !cand.has('movie:' + x.id)) cand.set('movie:' + x.id, {x, type: 'movie', w: 0.1 * x.vote_average / 10, why: '', fb: P.c.has('art') ? 'Acclaimed arthouse pick' : 'Popular, well-reviewed ' + (label ? label.toLowerCase() : 'pick')});
         if (page >= (res.total_pages || 1)) break;
       }
     }
@@ -588,10 +604,10 @@ async function refreshSug(){
         const x = fromDetails(await tmdbDetails(c.type, c.x.id), c.type);
         if (c.type === 'movie' && x.runtime && x.runtime < 70) continue;   // shorts
         const o = await omdbFor(x);
-        if (!isKnown(o, x)) continue;                              // nobody's heard of it
+        if (P.c.has('art') ? !isArthouse(o, x) : !isKnown(o, x)) continue;   // arthouse: acclaimed but not a mainstream hit; otherwise: well known
         if (P.c.has('top') && !isAcclaimed(o, x)) continue;        // High rated: critics/awards too
         if (isKids(x, o) && !P.g.has('anim_kids')) continue;       // kids' films only with "Animation · all ages"
-        const it = {id: uid(), tm: x.tm, t: x.t, y: x.y, dr: x.dr, g: x.g, p: x.p, tr: x.tr, po: x.po, why: c.why, fb: c.fb || '', age: x.anim ? ageOf(x, o) : undefined, agex: x.anim ? 1 : undefined, aw: o && o.Awards && o.Awards !== 'N/A' ? o.Awards : ''};
+        const it = {id: uid(), tm: x.tm, t: x.t, y: x.y, dr: x.dr, g: x.g, p: x.p, tr: x.tr, po: x.po, why: c.why, fb: c.fb || '', art: isArthouse(o, x) ? 1 : undefined, age: x.anim ? ageOf(x, o) : undefined, agex: x.anim ? 1 : undefined, aw: o && o.Awards && o.Awards !== 'N/A' ? o.Awards : ''};
         if (wantXmas && !it.g.includes('christmas')) it.g = it.g.concat('christmas').slice(-3);
         const sc = await ratingsFor(x); if (sc) it.sc = sc;
         if (!matches(it, P)) continue;   // the full details didn't fit the chosen categories after all
@@ -617,7 +633,7 @@ function renderSug(){
   $('sgRefresh').textContent = '↻ Find picks';
   const ch = $('sgChips'); ch.innerHTML = '';
   const grp = k => sgPick[groupOf(k)];
-  [[['all','All'],['top','High rated']].concat(CHIP_GENRES), ERAS].forEach((row, ri) => {
+  [[['all','All'],['top','High rated'],['art','Arthouse']].concat(CHIP_GENRES), ERAS].forEach((row, ri) => {
     if (ri) ch.appendChild(el('span', {class:'sep'}));
     for (const [k,l] of row){
       const on = k === 'all' ? !key : grp(k).has(k);
