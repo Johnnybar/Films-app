@@ -454,9 +454,7 @@ function sgBatches(){
 }
 function openSuggest(){
   $('sgMsg').textContent = '';
-  renderSug(); $('sgDlg').showModal();
-  const b = sgBatches()[sgKey()];
-  if (!sgKey() && !(b && (b.items || []).length && b.src === 'tmdb')) refreshSug();
+  renderSug(); $('sgDlg').showModal();   // nothing loads until you tap Get picks / Refresh
 }
 const ERA_RANGE = {new: [2024, 2100], '10s': [2010, 2023], '00s': [2000, 2009], old: [1880, 1999]};
 let xmasKeyword = null;
@@ -544,7 +542,7 @@ async function refreshSug(){
   sgBusy = false; $('sgRefresh').disabled = false; renderSug();
 }
 function renderSug(){
-  const key = sgKey(), label = sgLabel(), batch = sgBatches()[key], items = (batch && batch.items) || [];
+  const key = sgKey(), label = sgLabel(), batch = sgBatches()[key], items = (batch && batch.src === 'tmdb' && batch.items) || [];
   $('sgSub').textContent = items.length ? items.length + ' picks' + (label ? ' · ' + label : ' based on your top scores') + (batch.ts ? ' · ' + fmtDate(batch.ts) : '')
     : (sgBusy ? '' : 'Pick categories, then tap Refresh');
   $('sgRefresh').textContent = items.length ? '↻ Refresh' : '↻ Get picks';
