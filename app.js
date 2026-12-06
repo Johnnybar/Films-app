@@ -156,6 +156,10 @@ async function commitFill(){
 let backfilling = false;
 async function backfill(){
   if (backfilling || !KEYS.tmdb) return;
+  if (!S.mig3){   // 6 Dec: Arthouse no longer trusts a Rotten Tomatoes % on its own
+    for (const f of S.watchlist.concat(S.watched)) if (f.art && !(f.sc && f.sc.mc >= 65)) delete f.art;
+    S.mig3 = 1;
+  }
   if (!S.mig2){   // 6 Dec: the OMDb key wasn't working, so look up critics' scores, arthouse and age ratings again
     for (const f of S.watchlist.concat(S.watched)){ if (!(f.sc && f.sc.rt != null)) delete f.rtx; delete f.ivx; delete f.agex; }
     S.mig2 = S.mig1 = 1;
@@ -549,12 +553,16 @@ function isKnown(o, x){
   return votes >= (recent ? 15000 : 50000);
 }
 // "Arthouse" chip: critics love it, but it isn't a mainstream hit (think The Square, Monos, Another Round, Dream Scenario).
+const awardsScore = o => { const m = ((o && o.Awards) || '').match(/(\d+) wins?/); return m ? +m[1] : 0; };
 function isArthouse(o, x){
   if (!o) return false;   // no critics' data, no arthouse
   const mc = parseInt(o.Metascore, 10), rt = parseInt(((o.Ratings || []).find(r => r.Source === 'Rotten Tomatoes') || {}).Value, 10);
   const votes = parseInt(String(o.imdbVotes || '0').replace(/,/g, ''), 10);
   const recent = x.y && x.y >= new Date().getFullYear() - 1;
-  return (mc >= 65 || rt >= 85) && votes >= (recent ? 2000 : 5000) && votes <= 250000;   // either critics' score is enough (many foreign films have no Metacritic)
+  // Metacritic is the solid signal. A Rotten Tomatoes % alone can come from a handful of reviews
+  // (Close Range: 86% from 7), so it only counts together with real awards recognition.
+  const critics = mc >= 65 || (rt >= 85 && awardsScore(o) >= 5);
+  return critics && votes >= (recent ? 2000 : 5000) && votes <= 250000;
 }
 // "High rated" chip: critics' and awards' bar on top of that.
 function isAcclaimed(o, x){
@@ -562,7 +570,7 @@ function isAcclaimed(o, x){
   const mc = parseInt(o.Metascore, 10), rt = parseInt(((o.Ratings || []).find(r => r.Source === 'Rotten Tomatoes') || {}).Value, 10);
   const aw = o.Awards || '', wins = parseInt((aw.match(/(\d+) wins?/) || [])[1] || '0', 10);
   if (/Won \d+ Oscars?|Nominated for \d+ Oscars?|Won \d+ BAFTA|Golden Globe/i.test(aw)) return true;
-  return mc >= 70 || rt >= 88 || wins >= 10;
+  return mc >= 70 || rt >= 88 || wins >= 10;   // no awards needed; the 50k-ratings 'well known' bar already rules out films with only a handful of reviews
 }
 // Studios and distributors known for arthouse films; looked up by name on TMDB once per session.
 const ARTHOUSE_STUDIOS = ['A24', 'NEON', 'MUBI', 'Sony Pictures Classics', 'Searchlight Pictures', 'Fox Searchlight Pictures', 'IFC Films',
