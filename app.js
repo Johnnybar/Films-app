@@ -129,12 +129,17 @@ async function fillFilm(f, fixTitle){
     else if (!f.rtx && KEYS.omdb){ omdbScores(await omdbFor(x), f.sc); if (x.t10) f.sc.t = x.t10; }   // adds Rotten Tomatoes to films scored earlier
     if (KEYS.omdb) f.rtx = 1;
     if (x.anim){ f.age = ageOf(x, await omdbFor(x)); f.agex = 1; }
+    if (KEYS.omdb){   // for the Arthouse chip: acclaimed but not a mainstream hit
+      const o = await omdbFor(x);
+      if (o){ if (isArthouse(o, Object.assign({}, x, {y: f.y || x.y}))) f.art = 1; else delete f.art; }
+      f.ivx = 1;
+    }
   } catch(e){
     if (e && (e.code === 'no_key' || e.code === 'bad_key')) throw e;
     /* network hiccup: leave it, it's retried next time */
   }
 }
-const needsFill = f => f.tm === undefined || (f.sc && f.sc.ax) || (f.tm && KEYS.omdb && !f.rtx) || (f.tm && (f.g || []).includes('animation') && !f.agex);
+const needsFill = f => f.tm === undefined || (f.sc && f.sc.ax) || (f.tm && KEYS.omdb && !f.rtx) || (f.tm && (f.g || []).includes('animation') && !f.agex) || (f.tm && KEYS.omdb && !f.ivx);
 async function commitFill(){
   const pend = S.watchlist.concat(S.watched).filter(f => f.pp);
   if (!pend.length || !KEYS.tmdb){ pend.forEach(f => delete f.pp); commit(); return; }
@@ -277,7 +282,7 @@ function render(){
 
   const chips = $('chips'); chips.innerHTML = ''; chips.style.display = '';
   const P = pick[tab], list = tab === 'todo' ? S.watchlist : S.watched;
-  const rows = tab === 'todo' ? [[['all','All'],['top','High rated'],['sug','Suggested']].concat(CHIP_GENRES), ERAS] : [[['all','All']].concat(ERAS)];
+  const rows = tab === 'todo' ? [[['all','All'],['top','High rated'],['art','Arthouse'],['sug','Suggested']].concat(CHIP_GENRES), ERAS] : [[['all','All']].concat(ERAS)];
   rows.forEach((row, ri) => {
     if (ri) chips.appendChild(el('span',{class:'sep'}));
     for (const [k,l] of row){
@@ -398,7 +403,7 @@ $('rateSave').onclick = () => {
   if (mode === 'move'){
     S.watchlist = S.watchlist.filter(x => x.id !== f.id);
     const o = S.watched.reduce((m,x) => Math.max(m, x.o||0), 0) + 1;
-    S.watched.push(Object.assign({id: uid(), t: f.t, y: f.y, u: f.u, g: f.g, p: f.p, tr: f.tr, pp: f.pp, dr: f.dr, sc: f.sc, sid: f.sid, tm: f.tm, po: f.po, age: f.age, agex: f.agex, o}, upd));
+    S.watched.push(Object.assign({id: uid(), t: f.t, y: f.y, u: f.u, g: f.g, p: f.p, tr: f.tr, pp: f.pp, dr: f.dr, sc: f.sc, sid: f.sid, tm: f.tm, po: f.po, age: f.age, agex: f.agex, art: f.art, ivx: f.ivx, o}, upd));
     moved = f.t;
   } else {
     Object.assign(S.watched.find(x => x.id === f.id), upd);
@@ -662,14 +667,14 @@ function renderSug(){
     const btns = isAdded ? el('span', {class:'meta', style:'white-space:nowrap', text: seen ? '✓ Watched' : '✓ Added'})
       : el('div', {style:'display:flex;flex-direction:column;gap:6px'},
           el('button', {class:'btn small primary', text:'+ Add', onclick: () => addSuggestion(it)}),
-          el('button', {class:'btn small', text:'✓ Seen it', onclick: () => openRate({id: uid(), t: it.t, y: it.y, g: it.g || [], p: it.p || '', tr: it.tr || null, tm: it.tm, po: it.po, age: it.age, agex: it.agex, dr: it.dr || '', sc: it.sc ? Object.assign({}, it.sc) : undefined, sid: it.id, r: null}, 'move')}));
+          el('button', {class:'btn small', text:'✓ Seen it', onclick: () => openRate({id: uid(), t: it.t, y: it.y, g: it.g || [], p: it.p || '', tr: it.tr || null, tm: it.tm, po: it.po, age: it.age, agex: it.agex, art: it.art, dr: it.dr || '', sc: it.sc ? Object.assign({}, it.sc) : undefined, sid: it.id, r: null}, 'move')}));
     const po = it.po ? el('img', {class:'po tap', src: posterURL(it), alt:'Poster of ' + it.t, loading:'lazy', onclick: () => showPoster(it)}) : el('div', {class:'po'});
     ul.appendChild(el('li', {class:'film'}, po, info, btns, more));
   }
 }
 function addSuggestion(it){
   if (S.watchlist.some(x => keyOf(x) === keyOf(it))){ flash('Already on your list'); return; }
-  const f = {id: uid(), t: it.t, y: it.y, d: today(), c: 'other', g: it.g || [], n: '', p: it.p || '', tr: it.tr || null, tm: it.tm, po: it.po, age: it.age, agex: it.agex, dr: it.dr || '', src: 's', sid: it.id, why: it.why || ''};
+  const f = {id: uid(), t: it.t, y: it.y, d: today(), c: 'other', g: it.g || [], n: '', p: it.p || '', tr: it.tr || null, tm: it.tm, po: it.po, age: it.age, agex: it.agex, art: it.art, ivx: it.art !== undefined ? 1 : undefined, dr: it.dr || '', src: 's', sid: it.id, why: it.why || ''};
   if (it.sc) f.sc = Object.assign({}, it.sc);
   S.watchlist.push(f); added = f.t;
   commit(); renderSug();
@@ -784,7 +789,7 @@ $('setSignOut').onclick = async () => { $('setDlg').close(); await signOut(auth)
 // ---- sign in and start ----
 const restoreY = restoreView();
 for (const t of ['todo','done']) pick[t].g.delete('animation');   // replaced by the two animation chips
-pick.done.c.clear(); for (const k of [...pick.todo.c]) if (k !== 'sug' && k !== 'top') pick.todo.c.delete(k);
+pick.done.c.clear(); for (const k of [...pick.todo.c]) if (k !== 'sug' && k !== 'top' && k !== 'art') pick.todo.c.delete(k);
 render();
 if (restoreY) requestAnimationFrame(() => window.scrollTo(0, restoreY));
 window.addEventListener('pagehide', saveView);
