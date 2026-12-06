@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wikidata festival test</title>
+<style>body{font:15px/1.5 -apple-system,system-ui,sans-serif;background:#14161a;color:#e8e6e1;margin:0;padding:max(20px,env(safe-area-inset-top)) 16px 40px}
+h1{font-size:22px}h2{font-size:16px;margin:22px 0 6px}.m{color:#9a9890;font-size:13px}.ok{color:#7fd18b}.no{color:#f08a7a}
+li{margin:2px 0}button{font:inherit;padding:10px 16px;border-radius:10px;border:0;background:#f2b84b;color:#14161a;font-weight:600}</style></head>
+<body>
+<h1>Wikidata festival test</h1>
+<p class="m">Checks whether this page can reach Wikidata, and how many festival films it knows with a TMDB id. Changes nothing in your Films app.</p>
+<button id="go">Run test</button>
+<div id="out"></div>
+<script>
+// Awards / competitions to try, by their English label on Wikidata. A film counts if it won (P166) or was nominated / in competition (P1411).
+const AWARDS = ["Palme d'Or", "Grand Prix (Cannes Film Festival)", "Jury Prize (Cannes Film Festival)", "Un Certain Regard",
+  "Golden Lion", "Grand Jury Prize (Venice Film Festival)", "Golden Bear", "Silver Bear Grand Jury Prize",
+  "Sundance Grand Jury Prize: U.S. Dramatic", "Sundance Grand Jury Prize: World Cinema Dramatic", "Independent Spirit Award for Best Film", "European Film Award for Best Film"];
+const CHECK = ["The Square", "Monos", "Another Round", "Dream Scenario", "Train Dreams", "Anatomy of a Fall", "Aftersun", "Close Range", "Batman vs. Teenage Mutant Ninja Turtles"];
+const out = document.getElementById('out');
+const add = (tag, html, cls) => { const e = document.createElement(tag); e.textContent = html; if (cls) e.className = cls; out.appendChild(e); return e; };
+async function sparql(q){
+  const r = await fetch('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(q), {headers: {Accept: 'application/sparql-results+json'}});
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return (await r.json()).results.bindings;
+}
+document.getElementById('go').onclick = async () => {
+  out.innerHTML = '';
+  add('p', 'Running… this can take up to a minute.', 'm');
+  const all = new Map();
+  for (const label of AWARDS){
+    const h = add('h2', label);
+    try {
+      const rows = await sparql(`SELECT DISTINCT ?film ?filmLabel ?tmdb ?year ?won WHERE {
+        ?award rdfs:label ${JSON.stringify(label)}@en.
+        { ?film p:P166/ps:P166 ?award. BIND(true AS ?won) } UNION { ?film p:P1411/ps:P1411 ?award. BIND(false AS ?won) }
+        ?film wdt:P4947 ?tmdb.
+        OPTIONAL { ?film wdt:P577 ?date. BIND(YEAR(?date) AS ?year) }
+        SERVICE wikibase:label { bd:serviceParam wikibase:language "en". } }`);
+      const films = new Map();
+      for (const b of rows){ const k = b.tmdb.value; if (!films.has(k)) films.set(k, {t: b.filmLabel.value, y: +(b.year && b.year.value) || 0, won: b.won.value === 'true'}); }
+      for (const [k,f] of films) all.set(k, f);
+      const ys = [...films.values()].map(f => f.y).filter(Boolean);
+      const recent = [...films.values()].filter(f => f.y >= 2022).length;
+      add('div', films.size ? `${films.size} films with a TMDB id · newest year ${Math.max(...ys)} · ${recent} from 2022 on` : 'Nothing found (label may differ on Wikidata)', films.size ? 'ok' : 'no');
+      const ul = add('ul', '');
+      [...films.values()].sort((a,b) => b.y - a.y).slice(0, 4).forEach(f => { const li = document.createElement('li'); li.textContent = `${f.t} (${f.y || '?'})${f.won ? ' — won' : ''}`; ul.appendChild(li); });
+    } catch(e){ add('div', 'Failed: ' + e.message, 'no'); }
+  }
+  add('h2', 'Total: ' + all.size + ' different films');
+  add('h2', 'Your examples');
+  const titles = new Set([...all.values()].map(f => f.t.toLowerCase()));
+  for (const t of CHECK) add('div', (titles.has(t.toLowerCase()) ? '✓ ' : '✗ ') + t, titles.has(t.toLowerCase()) ? 'ok' : 'no');
+  out.firstChild.textContent = 'Done.';
+};
+</script>
+</body></html>
