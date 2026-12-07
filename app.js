@@ -80,6 +80,7 @@ function fromDetails(d, type){
     g: mapGenres((d.genres || []).map(x => x.id)), tr, po: d.poster_path || null,
     t10: d.vote_count >= 20 ? Math.round(d.vote_average * 10) : null,
     imdb: (d.external_ids && d.external_ids.imdb_id) || d.imdb_id || null,
+    companies: (d.production_companies || []).map(c => c.id), tmdbId: d.id, type,
     runtime: d.runtime || (d.episode_run_time || [])[0] || null, votes: d.vote_count || 0,
     lang: d.original_language || '',
     fam: (d.genres || []).some(x => x.id === 10751 || x.id === 10762), anim: (d.genres || []).some(x => x.id === 16),
@@ -156,6 +157,11 @@ async function commitFill(){
 let backfilling = false;
 async function backfill(){
   if (backfilling || !KEYS.tmdb) return;
+  if (!S.mig4){   // 7 Dec: Arthouse now uses festival and studio data, so re-check every film once
+    for (const f of S.watchlist.concat(S.watched)) delete f.ivx;
+    S.mig4 = 1;
+  }
+  if (S.watchlist.concat(S.watched).some(f => f.tm && !f.ivx)) await Promise.all([loadFestivals(), arthouseCompanies()]);
   if (!S.mig3){   // 6 Dec: Arthouse no longer trusts a Rotten Tomatoes % on its own
     for (const f of S.watchlist.concat(S.watched)) if (f.art && !(f.sc && f.sc.mc >= 65)) delete f.art;
     S.mig3 = 1;
@@ -554,15 +560,17 @@ function isKnown(o, x){
 }
 // "Arthouse" chip: critics love it, but it isn't a mainstream hit (think The Square, Monos, Another Round, Dream Scenario).
 const awardsScore = o => { const m = ((o && o.Awards) || '').match(/(\d+) wins?/); return m ? +m[1] : 0; };
+// Arthouse: a curated source says so (major festival competition or award via Wikidata, or an arthouse studio),
+// or critics loved it (Metacritic 70+) — and it was a real release, but not a mainstream hit.
 function isArthouse(o, x){
-  if (!o) return false;   // no critics' data, no arthouse
-  const mc = parseInt(o.Metascore, 10), rt = parseInt(((o.Ratings || []).find(r => r.Source === 'Rotten Tomatoes') || {}).Value, 10);
+  if (!o) return false;   // no OMDb data: can't check audience size or critics
+  const mc = parseInt(o.Metascore, 10);
   const votes = parseInt(String(o.imdbVotes || '0').replace(/,/g, ''), 10);
   const recent = x.y && x.y >= new Date().getFullYear() - 1;
-  // Metacritic is the solid signal. A Rotten Tomatoes % alone can come from a handful of reviews
-  // (Close Range: 86% from 7), so it only counts together with real awards recognition.
-  const critics = mc >= 65 || (rt >= 85 && awardsScore(o) >= 5);
-  return critics && votes >= (recent ? 2000 : 5000) && votes <= 250000;
+  if (votes < (recent ? 2000 : 5000) || votes > 400000) return false;
+  const festival = x.type === 'movie' && festivalIds && festivalIds.has(String(x.tmdbId));
+  const studio = artStudioIds && (x.companies || []).some(id => artStudioIds.includes(id));
+  return festival || studio || mc >= 70;
 }
 // "High rated" chip: critics' and awards' bar on top of that.
 function isAcclaimed(o, x){
@@ -584,6 +592,52 @@ async function arthouseCompanies(){
   }
   return artStudioIds = ids;
 }
+// Films that competed for or won major festival prizes / awards, as TMDB ids, from Wikidata (free, no key).
+// Cached on this device for two weeks.
+const FESTIVAL_AWARDS = [
+  {id: 'Q179808'},                                   // Palme d'Or (Cannes competition)
+  {id: 'Q209459'},                                   // Golden Lion (Venice competition)
+  {id: 'Q664212'},                                   // Silver Bear Grand Jury Prize (Berlin)
+  {id: 'Q777921'},                                   // European Film Award for Best Film
+  {id: 'Q1071326'},                                  // Un Certain Regard
+  {q: 'Golden Bear', must: /berlin/i},                // looked up by name; the description must mention the festival
+  {q: 'Grand Prix', must: /cannes/i},
+  {q: 'Jury Prize', must: /cannes/i},
+  {q: 'Grand Jury Prize', must: /venice/i},
+  {q: 'Sundance Grand Jury Prize', must: /sundance/i},
+  {q: 'Sundance World Cinema Grand Jury Prize', must: /sundance/i},
+  {q: 'Independent Spirit Award for Best Film', must: /independent spirit|annual/i},
+  {q: 'Toronto International Film Festival People\'s Choice Award', must: /toronto|tiff/i},
+];
+let festivalIds = null;
+async function loadFestivals(){
+  if (festivalIds) return festivalIds;
+  try {
+    const c = JSON.parse(localStorage.getItem('films-festivals-v1') || 'null');
+    if (c && Date.now() - c.ts < 14 * 864e5 && c.ids.length > 100){ festivalIds = new Set(c.ids); return festivalIds; }
+  } catch(e) {}
+  const qids = [];
+  for (const a of FESTIVAL_AWARDS){
+    if (a.id){ qids.push(a.id); continue; }
+    try {
+      const r = await fetch('https://www.wikidata.org/w/api.php?action=wbsearchentities&format=json&language=en&type=item&limit=7&origin=*&search=' + encodeURIComponent(a.q));
+      const hit = ((await r.json()).search || []).find(h => a.must.test((h.label || '') + ' ' + (h.description || '')));
+      if (hit) qids.push(hit.id);
+    } catch(e) {}
+  }
+  const ids = new Set();
+  // One light query per award (no labels): just the TMDB ids of films that won it or competed for it.
+  for (const q of qids){
+    try {
+      const sparql = 'SELECT DISTINCT ?tmdb WHERE { { ?f wdt:P166 wd:' + q + ' } UNION { ?f wdt:P1411 wd:' + q + ' } ?f wdt:P4947 ?tmdb. }';
+      const r = await fetch('https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(sparql), {headers: {Accept: 'application/sparql-results+json'}});
+      if (r.ok) for (const b of (await r.json()).results.bindings) ids.add(b.tmdb.value);
+    } catch(e) {}
+  }
+  if (ids.size > 100) try { localStorage.setItem('films-festivals-v1', JSON.stringify({ts: Date.now(), ids: [...ids]})); } catch(e) {}
+  festivalIds = ids;
+  return ids;
+}
 const ERA_RANGE = {new: [2024, 2100], '10s': [2010, 2023], '00s': [2000, 2009], old: [1880, 1999]};
 let xmasKeyword = null;
 async function refreshSug(){
@@ -593,6 +647,7 @@ async function refreshSug(){
   sgBusy = true; $('sgRefresh').disabled = true;
   const say = t => { if (sgKey() === key) $('sgMsg').textContent = t; };
   say('Finding ' + (label ? label.toLowerCase() + ' ' : '') + 'picks you might like…');
+  if (P.c.has('art')){ say('Loading festival films…'); await Promise.all([loadFestivals(), arthouseCompanies()]); }
   try {
     const all = S.watchlist.concat(S.watched);
     const haveIds = new Set(all.map(f => f.tm).filter(Boolean)), haveKeys = new Set(all.map(f => norm(f.t)));
