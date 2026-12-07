@@ -783,6 +783,7 @@ function renderSug(){
     ? (key ? shown.length + ' of ' : '') + items.length + ' picks for ' + (batch.label || 'all categories') + (batch.ts ? ' · ' + fmtDate(batch.ts) : '')
     : (sgBusy ? '' : 'Pick categories, then tap Find picks');
   $('sgRefresh').textContent = '↻ Find picks';
+  $('sgClear').style.display = items.length ? '' : 'none';
   const ch = $('sgChips'); ch.innerHTML = '';
   const grp = k => sgPick[groupOf(k)];
   [[['all','All'],['top','High rated'],['art','Arthouse'],['tv','TV shows']].concat(CHIP_GENRES), ERAS, LANGS].forEach((row, ri) => {
@@ -828,6 +829,13 @@ function addSuggestion(it){
 }
 $('sgBtn').onclick = openSuggest;
 $('sgRefresh').onclick = refreshSug;
+// Clear the current picks (films you already added stay on your lists).
+$('sgClear').onclick = () => {
+  if (sgBusy || !(sgBatches().last || {}).items) return;
+  delete sgBatches().last;
+  $('sgMsg').textContent = '';
+  commit(true); renderSug();
+};
 $('sgClose').onclick = () => $('sgDlg').close();
 
 // ---- poster preview: tap a poster to see it large, tap anywhere to close ----
