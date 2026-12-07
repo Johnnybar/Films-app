@@ -15,7 +15,9 @@ const fbApp = initializeApp(firebaseConfig);
 const auth = getAuth(fbApp);
 const db = getFirestore(fbApp);
 
-const LS_KEY = 'films-app-state-v1';
+// Preview copy (johnnybar.github.io/Films-app/preview/): works on a separate copy of your lists, never the real ones.
+const PREVIEW = /\/preview\//.test(location.pathname);
+const LS_KEY = PREVIEW ? 'films-preview-state-v1' : 'films-app-state-v1';
 let S = {watchlist: [], watched: [], links: []};
 try { const L = JSON.parse(localStorage.getItem(LS_KEY) || 'null'); if (L && Array.isArray(L.watchlist)) S = L; } catch(e) {}
 // ---- TMDB / OMDb lookups (keys live in your Firestore space, never in this code) ----
@@ -900,7 +902,7 @@ $('q').addEventListener('input', e => { query = e.target.value; render(); });
 $('sort').onchange = e => { sorts[tab] = e.target.value; if (e.target.value==='random') shuffleSeed = Math.random(); render(); };
 
 // ---- remember where you were (tab, filters, sort, search, open rows, scroll) ----
-const VIEW_KEY = 'films-view-v1';
+const VIEW_KEY = PREVIEW ? 'films-preview-view-v1' : 'films-view-v1';
 function saveView(){
   try {
     const P = {};
@@ -922,6 +924,20 @@ function restoreView(){
   if (fresh) for (const id of v.open || []) openIds.add(id);
   return fresh ? v.y : null;
 }
+// Preview label + a way to start over from the real lists
+if (PREVIEW){
+  const bar = document.createElement('div');
+  bar.style.cssText = 'background:#f2b84b;color:#14161a;font-weight:600;text-align:center;padding:8px 12px;border-radius:10px;margin-bottom:12px;font-size:14px';
+  bar.textContent = 'PREVIEW — changes here don’t touch your real lists · ';
+  const reset = document.createElement('a'); reset.href = '#'; reset.textContent = 'Reset to real lists'; reset.style.color = '#14161a';
+  reset.onclick = async e => {
+    e.preventDefault(); if (!user) return;
+    try { const real = await getDoc(doc(db, 'users', user.uid, 'data', 'films')); if (real.exists()){ await setDoc(stateRef, real.data()); adopt(JSON.parse(real.data().json)); flash('Preview reset to your real lists'); } } catch(err){ flash('Couldn’t reset — check your connection'); }
+  };
+  bar.appendChild(reset);
+  document.querySelector('.wrap').insertBefore(bar, document.querySelector('.wrap').firstChild);
+}
+
 // ---- settings (API keys) ----
 function openSettings(msg){
   $('setTmdb').value = KEYS.tmdb || ''; $('setOmdb').value = KEYS.omdb || '';
@@ -968,7 +984,13 @@ onAuthStateChanged(auth, async u => {
   // Remembered so the next launch opens straight into your lists instead of flashing the sign-in screen.
   try { u ? localStorage.setItem('films-signed-in', '1') : localStorage.removeItem('films-signed-in'); } catch(e) {}
   if (!u){ stateRef = keysRef = null; return; }
-  stateRef = doc(db, 'users', u.uid, 'data', 'films');
+  stateRef = doc(db, 'users', u.uid, 'data', PREVIEW ? 'films-preview' : 'films');
+  if (PREVIEW){   // first visit to the preview: start from a copy of your real lists (the real ones are only read)
+    try {
+      const p = await getDoc(stateRef);
+      if (!p.exists()){ const real = await getDoc(doc(db, 'users', u.uid, 'data', 'films')); if (real.exists()) await setDoc(stateRef, real.data()); }
+    } catch(e) {}
+  }
   keysRef = doc(db, 'users', u.uid, 'data', 'keys');
   flash('Loading…');
   try {
