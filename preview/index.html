@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Films</title>
+<meta name="theme-color" content="#14161a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Films">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{color-scheme:dark;--bg:#14161a;--panel:#1c1f25;--line:#2a2e36;--text:#e9e6df;--muted:#8d929c;--accent:#f2b84b;--green:#5fc28a;--red:#e06c6c}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+html,button,a,select,.info,.chip{touch-action:manipulation}
+.wrap{max-width:760px;margin:0 auto;padding:20px 16px 80px}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:16px}
+h1{font-family:Georgia,"Times New Roman",serif;font-weight:400;font-size:28px;margin:0;letter-spacing:.3px}
+#status{font-size:12px;color:var(--muted)}
+#status button{background:none;border:0;color:var(--accent);cursor:pointer;font-size:12px;padding:0 0 0 6px;text-decoration:underline}
+.wide{width:min(560px,94vw)}
+#bkText{min-height:220px;font:12px/1.4 ui-monospace,Menlo,monospace}
+.tabs{display:flex;gap:4px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:4px;margin-bottom:12px}
+.tab{flex:1;border:0;background:none;padding:10px;border-radius:9px;cursor:pointer;color:var(--muted);font-weight:600}
+.tab.on{background:var(--bg);color:var(--text)}
+.tab .c{font-weight:400;color:var(--muted);margin-left:6px}
+.bar{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.bar input,.bar select{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:9px 12px;outline:none}
+.bar input:focus{border-color:var(--accent)}
+#q{flex:1;min-width:160px}
+.bar select,select.in{-webkit-appearance:none;appearance:none;padding-right:36px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%238d929c' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center;cursor:pointer}
+.btn{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 12px;cursor:pointer;white-space:nowrap;text-decoration:none;color:var(--text);display:inline-flex;align-items:center;gap:6px;font-size:14px}
+.btn:hover{border-color:#444a55}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:#1a1405;font-weight:600}
+.btn.small{padding:6px 10px;font-size:13px}
+ul{list-style:none;margin:0;padding:0}
+li.film{display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 4px;border-bottom:1px solid var(--line)}
+.info{cursor:pointer}
+.chev{display:inline-block;color:var(--muted);font-size:11px;margin-left:6px;transition:transform .15s}
+li.open .chev{transform:rotate(90deg)}
+.more{flex-basis:100%;background:var(--panel);border-radius:10px;padding:10px 12px;font-size:14px;color:#cfcbc1;line-height:1.5}
+.more .m2{font-size:12px;color:var(--muted);margin-top:6px}
+.more a{color:var(--accent);text-decoration:none}
+@media (prefers-reduced-motion:reduce){.chev{transition:none}}
+.info{flex:1;min-width:0}
+.title{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.title a{color:inherit;text-decoration:none}
+.title a:hover{text-decoration:underline}
+.meta{font-size:13px;color:var(--muted)}
+.note{font-size:13px;color:#b9b5ab;font-style:italic;margin-top:2px}
+.acts{display:flex;gap:6px;align-items:center;flex-shrink:0}
+.x{background:none;border:0;color:var(--muted);cursor:pointer;font-size:18px;padding:4px 6px;border-radius:6px}
+.x:hover{color:var(--red)}
+.ed{background:none;border:0;color:var(--muted);cursor:pointer;font-size:15px;padding:4px 6px;border-radius:6px}
+.ed:hover{color:var(--text)}
+.stars{display:inline-flex;cursor:pointer;user-select:none;-webkit-user-select:none}
+.star{position:relative;font-size:22px;line-height:1;color:#3a3f49;width:1em;text-align:center}
+.star .f{position:absolute;left:0;top:0;overflow:hidden;color:var(--accent);white-space:nowrap}
+.stars.ro{cursor:default}
+.stars.small .star{font-size:17px}
+.unrated{font-size:12px;color:var(--accent);border:1px dashed var(--accent);border-radius:8px;padding:3px 8px;cursor:pointer;background:none}
+.score{min-width:44px;text-align:center;font-weight:700;font-size:14px;padding:5px 8px;border-radius:8px;border:0;cursor:pointer;color:#14161a;font-variant-numeric:tabular-nums;white-space:nowrap}
+.score.cv{box-shadow:inset 0 0 0 2px rgba(0,0,0,.25)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.chip{border:1px solid var(--line);background:none;border-radius:999px;padding:6px 12px;cursor:pointer;color:var(--muted);font-size:13px}
+.chip.on{background:var(--text);color:var(--bg);border-color:var(--text)}
+.chip .c{opacity:.6;margin-left:4px}
+.sep{flex-basis:100%;height:0}
+.gpick{display:flex;gap:14px;flex-wrap:wrap}
+.gpick label{display:flex;gap:6px;align-items:center;margin:0;color:var(--text);font-size:14px}
+.gpick input{width:auto}
+.picks{display:grid;grid-template-columns:repeat(11,1fr);gap:4px;margin-top:8px}
+.picks button{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:8px 0;cursor:pointer;font-size:14px;color:var(--text)}
+.picks button:hover{border-color:var(--accent)}
+.links{margin-top:24px;padding-top:12px;border-top:1px solid var(--line)}
+.links h3{font-size:13px;font-weight:600;color:var(--muted);margin:0 0 8px}
+.links a{display:block;color:var(--accent);font-size:14px;padding:4px 0;text-decoration:none}
+.links a:hover{text-decoration:underline}
+select.in{width:100%;background-color:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px;color:var(--text)}
+.empty{color:var(--muted);text-align:center;padding:40px 0}
+dialog{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:16px;padding:0 20px 20px;margin:12px auto auto;width:min(420px,92vw);max-height:70vh;max-height:70dvh;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch}
+dialog[open]{display:flex;flex-direction:column}
+dialog{overflow-x:hidden}dialog *{min-width:0;max-width:100%}
+dialog input[type=date]{-webkit-appearance:none;appearance:none;display:block;width:100%;min-height:44px;text-align:left}
+dialog input[type=date]::-webkit-date-and-time-value{text-align:left}
+.picks{grid-template-columns:repeat(11,minmax(0,1fr))}
+dialog input[type=checkbox]{accent-color:var(--accent);width:18px;height:18px}
+dialog::backdrop{background:rgba(0,0,0,.6)}
+dialog h2{margin:0 0 4px;font-family:Georgia,serif;font-weight:400;font-size:22px}
+dialog label{display:block;font-size:13px;color:var(--muted);margin:14px 0 6px}
+dialog input,dialog textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px;color:var(--text);font:inherit}
+dialog textarea{min-height:60px;resize:vertical}
+input,select,textarea,dialog input,dialog textarea,.bar input,.bar select{font-size:16px}
+dialog .stars .star{font-size:36px}
+.row{order:-1;display:flex;gap:8px;justify-content:flex-end;position:sticky;top:0;margin:0 -20px 4px;padding:12px 20px;background:var(--panel);border-bottom:1px solid var(--line);z-index:1;flex-shrink:0}
+@media (max-height:700px){dialog label{margin:10px 0 4px}dialog textarea{min-height:48px}}
+.rv{font-size:13px;color:var(--muted);margin-left:10px}
+footer{margin-top:28px;display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+footer .btn{font-size:12px;color:var(--muted)}
+@media (max-width:520px){.acts .lbl{display:none}h1{font-size:24px}}
+.po{width:40px;height:60px;border-radius:6px;object-fit:cover;flex-shrink:0;background:var(--panel);align-self:flex-start}
+#gate{display:none;min-height:70vh;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center}
+body.signed-out #gate{display:flex}body.signed-out .app{display:none}
+#gate h1{font-size:34px}#gate p{color:var(--muted);max-width:300px;margin:0}
+dialog:not(#poDlg){margin-top:calc(env(safe-area-inset-top) + 12px);max-height:calc(70dvh - env(safe-area-inset-top))}
+#pager{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;margin:14px 0 4px}#pager select{width:auto;padding-right:36px}#pager .btn[disabled]{opacity:.4}
+dialog:focus,dialog:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}   /* the ring around open windows: app yellow, not the browser's blue */
+.po.tap{cursor:zoom-in}
+#poDlg{background:none;border:0;padding:0;margin:auto;width:auto;max-width:94vw;max-height:94dvh;overflow:visible;align-items:center;cursor:zoom-out}
+#poDlg::backdrop{background:rgba(0,0,0,.85)}
+#poImg{display:block;width:auto;max-width:94vw;max-height:84dvh;border-radius:12px;object-fit:contain;background:var(--panel);min-width:200px;min-height:300px}
+#poCap{margin-top:10px;color:var(--text);font-size:14px;text-align:center}
+.wrap{padding-top:max(20px,env(safe-area-inset-top));padding-bottom:max(80px,env(safe-area-inset-bottom))}
+</style>
+</head>
+<body class="signed-out">
+<script>try { if (localStorage.getItem('films-signed-in')) document.body.classList.remove('signed-out'); } catch(e) {}</script>
+<div class="wrap">
+  <header><h1>Films</h1><span id="status"></span></header>
+  <div id="gate"><h1>Films</h1><p>Sign in to see your lists.</p><button class="btn primary" id="signInBtn">Sign in with Google</button><div class="meta" id="signMsg"></div></div>
+  <div class="app">
+  <div class="tabs">
+    <button class="tab" data-tab="todo">To watch<span class="c" id="c-todo"></span></button>
+    <button class="tab" data-tab="done">Watched<span class="c" id="c-done"></span></button>
+  </div>
+  <div class="bar">
+    <input id="q" type="search" placeholder="Search…" autocomplete="off">
+    <select id="sort"></select>
+    <button class="btn primary" id="addBtn">+ Add film</button>
+    <button class="btn" id="sgBtn">✦ Suggest</button>
+  </div>
+  <div class="chips" id="chips"></div>
+  <div id="found" class="meta" style="margin:10px 2px 0"></div>
+  <ul id="list"></ul>
+  <div id="pager"></div>
+  <div class="links" id="links"></div>
+  <footer>
+    <button class="btn" id="backupBtn">Backup / restore</button>
+    <button class="btn" id="setBtn">Settings</button>
+  </footer>
+  </div>
+</div>
+
+<dialog id="rateDlg">
+  <h2 id="rateTitle"></h2>
+  <div class="meta" id="rateSub"></div>
+  <label>Score (0–10 — a range like 7.5-8 is fine)</label>
+  <input id="rateScore" inputmode="decimal" autocomplete="off" placeholder="e.g. 8.5">
+  <div class="picks" id="ratePicks"></div>
+  <label>Date added</label>
+  <input type="date" id="rateDate">
+  <label>Note (optional)</label>
+  <textarea id="rateNote"></textarea>
+  <div class="row">
+    <button class="btn" id="rateCancel" autofocus>Cancel</button>
+    <button class="btn primary" id="rateSave">Save</button>
+  </div>
+</dialog>
+
+<dialog id="bkDlg" class="wide">
+  <h2>Backup / restore</h2>
+  <div class="meta">Copy this text somewhere safe. To restore, paste a backup over it and press Restore.</div>
+  <label>Your data</label>
+  <textarea id="bkText" spellcheck="false"></textarea>
+  <div class="row">
+    <span class="meta" id="bkMsg" style="margin-right:auto;align-self:center"></span>
+    <button class="btn" id="bkClose">Close</button>
+    <button class="btn" id="bkCopy">Copy</button>
+    <button class="btn primary" id="bkRestore">Restore</button>
+  </div>
+</dialog>
+
+<dialog id="addDlg">
+  <h2 id="addHead">Add a film</h2>
+  <label>Title</label>
+  <input id="addTitle" autocomplete="off">
+  <label>Year (optional)</label>
+  <input id="addYear" type="number" min="1880" max="2100">
+  <label id="addCatL">List</label>
+  <select id="addCat" class="in"></select>
+  <label>Genre</label>
+  <div class="gpick" id="addGenres"></div>
+  <label>Trailer (YouTube link — leave empty to search instead)</label>
+  <input id="addTr" autocomplete="off" inputmode="url" placeholder="https://youtu.be/…">
+  <label>Director</label>
+  <input id="addDr" autocomplete="off" placeholder="Filled in automatically if left empty">
+  <label>Premise</label>
+  <textarea id="addPrem" placeholder="One or two sentences about the film"></textarea>
+  <label>Note (optional)</label>
+  <input id="addNote" autocomplete="off" placeholder="director, where to watch…">
+  <label id="addSeenL" style="display:flex;gap:8px;align-items:center;color:var(--text)"><input type="checkbox" id="addSeen" style="width:auto"> Already watched it</label>
+  <div class="row">
+    <button class="btn" id="addDelete" style="margin-right:auto;color:var(--red)">Remove</button>
+    <button class="btn" id="addCancel" autofocus>Cancel</button>
+    <button class="btn primary" id="addSave">Add</button>
+  </div>
+</dialog>
+
+<dialog id="sgDlg" class="wide">
+  <h2>Suggested for you</h2>
+  <div class="meta" id="sgSub"></div>
+  <div class="meta" id="sgMsg" style="margin-top:8px;color:var(--accent)"></div>
+  <div class="chips" id="sgChips" style="margin-top:12px"></div>
+  <ul id="sgList"></ul>
+  <div class="row">
+    <button class="btn" id="sgRefresh">↻ Refresh</button>
+    <button class="btn" id="sgClear">Clear</button>
+    <button class="btn" id="sgClose" autofocus>Close</button>
+  </div>
+</dialog>
+
+<dialog id="setDlg">
+  <h2>Settings</h2>
+  <div class="meta" id="setWho"></div>
+  <label>TMDB API key or Read Access Token</label>
+  <input id="setTmdb" autocomplete="off" spellcheck="false" placeholder="From themoviedb.org → Settings → API">
+  <label>OMDb API key (optional — adds IMDb and Metacritic scores)</label>
+  <input id="setOmdb" autocomplete="off" spellcheck="false">
+  <div class="meta" style="margin-top:10px">Stored in your own account only — never in the app's code.</div>
+  <div class="meta" id="setMsg" style="margin-top:8px;color:var(--accent)"></div>
+  <div class="row">
+    <button class="btn" id="setSignOut" style="margin-right:auto">Sign out</button>
+    <button class="btn" id="setClose" autofocus>Close</button>
+    <button class="btn primary" id="setSave">Save</button>
+  </div>
+</dialog>
+<dialog id="poDlg" aria-label="Poster">
+  <img id="poImg" alt="">
+  <div id="poCap"></div>
+</dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>
