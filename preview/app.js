@@ -66,7 +66,7 @@ async function findOnTMDB(t, y){
   return r ? {type: r.media_type, id: r.id} : null;
 }
 async function tmdbDetails(type, id){
-  return tmdb('/' + type + '/' + id, {append_to_response: 'credits,videos,external_ids'});
+  return tmdb('/' + type + '/' + id, {append_to_response: 'credits,videos,external_ids,keywords'});
 }
 // Turns TMDB details into our film fields.
 function fromDetails(d, type){
@@ -85,6 +85,7 @@ function fromDetails(d, type){
     companies: (d.production_companies || []).map(c => c.id), tmdbId: d.id, type,
     runtime: d.runtime || (d.episode_run_time || [])[0] || null, votes: d.vote_count || 0,
     lang: d.original_language || '',
+    kw: ((d.keywords && (d.keywords.keywords || d.keywords.results)) || []).map(k => k.id),
     fam: (d.genres || []).some(x => x.id === 10751 || x.id === 10762), anim: (d.genres || []).some(x => x.id === 16),
   };
 }
@@ -133,6 +134,7 @@ async function fillFilm(f, fixTitle){
     if (!f.tr && x.tr) f.tr = x.tr;
     if (x.po) f.po = x.po;
     if (x.lang) f.lang = x.lang;
+    if (rauKw){ if (isRaunchy(x)) f.rau = 1; else delete f.rau; f.rkx = 1; }
     if (!f.sc || f.sc.ax){ const sc = await ratingsFor(x); if (sc) f.sc = sc; }
     else if (!f.rtx && KEYS.omdb){ omdbScores(await omdbFor(x), f.sc); if (x.t10) f.sc.t = x.t10; }   // adds Rotten Tomatoes to films scored earlier
     if (KEYS.omdb && !omdbLimited) f.rtx = 1;
@@ -147,7 +149,7 @@ async function fillFilm(f, fixTitle){
     /* network hiccup: leave it, it's retried next time */
   }
 }
-const needsFill = f => f.tm === undefined || (f.sc && f.sc.ax) || (f.tm && KEYS.omdb && !f.rtx) || (f.tm && (f.g || []).includes('animation') && !f.agex) || (f.tm && KEYS.omdb && !f.ivx && !omdbLimited) || (f.tm && !f.lang);
+const needsFill = f => f.tm === undefined || (f.sc && f.sc.ax) || (f.tm && KEYS.omdb && !f.rtx) || (f.tm && (f.g || []).includes('animation') && !f.agex) || (f.tm && KEYS.omdb && !f.ivx && !omdbLimited) || (f.tm && !f.lang) || (f.tm && !f.rkx);
 async function commitFill(){
   const pend = S.watchlist.concat(S.watched).filter(f => f.pp);
   if (!pend.length || !KEYS.tmdb){ pend.forEach(f => delete f.pp); commit(); return; }
@@ -163,6 +165,7 @@ async function backfill(){
     for (const f of S.watchlist.concat(S.watched)) delete f.ivx;
     S.mig4 = 1;
   }
+  await loadRaunchy();
   if (S.watchlist.concat(S.watched).some(f => f.tm && !f.ivx)) await Promise.all([loadFestivals(), arthouseCompanies()]);
   if (!S.mig3){   // 6 Dec: Arthouse no longer trusts a Rotten Tomatoes % on its own
     for (const f of S.watchlist.concat(S.watched)) if (f.art && !(f.sc && f.sc.mc >= 65)) delete f.art;
@@ -209,7 +212,7 @@ const CHIP_GENRES = GENRES.flatMap(g => g[0] === 'animation' ? [['anim_kids','An
 const genreHit = (f, k) => k === 'anim_kids' ? (f.g || []).includes('animation') && f.age === 'all'
   : k === 'anim_adult' ? (f.g || []).includes('animation') && f.age !== 'all'
   : (f.g || []).includes(k);
-const groupOf = k => /^lang_/.test(k) ? 'l' : k === 'tv' || k === 'sug' || k === 'top' || k === 'art' || CATS.some(c => c[0] === k) ? 'c' : CHIP_GENRES.some(g => g[0] === k) || GENRES.some(g => g[0] === k) ? 'g' : 'e';
+const groupOf = k => /^lang_/.test(k) ? 'l' : k === 'tv' || k === 'rau' || k === 'sug' || k === 'top' || k === 'art' || CATS.some(c => c[0] === k) ? 'c' : CHIP_GENRES.some(g => g[0] === k) || GENRES.some(g => g[0] === k) ? 'g' : 'e';
 // Within a row, any selected chip matches; across rows, every row with a selection must match.
 const isShow = f => /^tv:/.test(f.tm || '') || /\bseries\b/i.test(f.n || '');
 function matches(f, P){
@@ -217,7 +220,8 @@ function matches(f, P){
   if (P.l && P.l.size && !P.l.has(langOf(f))) return false;
   if (P.c.has('sug') && f.src !== 's') return false;
   if (P.c.has('top') && !(avgScore(f) >= TOP_SCORE)) return false;
-  if (P.c.has('art') && !f.art) return false;   // suggestions only: acclaimed, off-the-mainstream films   // High rated: average review score 75+/100
+  if (P.c.has('art') && !f.art) return false;
+  if (P.c.has('rau') && !f.rau) return false;   // Raunchy chip   // suggestions only: acclaimed, off-the-mainstream films   // High rated: average review score 75+/100
   if (P.g.size && ![...P.g].some(k => genreHit(f, k))) return false;
   if (P.e.size && !(f.y && ERAS.some(([k,,fn]) => P.e.has(k) && fn(f.y)))) return false;
   return true;
@@ -329,7 +333,7 @@ function render(){
 
   const chips = $('chips'); chips.innerHTML = ''; chips.style.display = '';
   const P = pick[tab], list = tab === 'todo' ? S.watchlist : S.watched;
-  const rows = tab === 'todo' ? [[['all','All'],['top','High rated'],['art','Arthouse'],['sug','Suggested'],['tv','TV shows']].concat(CHIP_GENRES), ERAS, LANGS] : [[['all','All'],['tv','TV shows']].concat(ERAS), LANGS];
+  const rows = tab === 'todo' ? [[['all','All'],['top','High rated'],['art','Arthouse'],['sug','Suggested'],['tv','TV shows'],['rau','Raunchy']].concat(CHIP_GENRES), ERAS, LANGS] : [[['all','All'],['tv','TV shows']].concat(ERAS), LANGS];
   rows.forEach((row, ri) => {
     if (ri) chips.appendChild(el('span',{class:'sep'}));
     for (const [k,l] of row){
@@ -460,7 +464,7 @@ $('rateSave').onclick = () => {
   if (mode === 'move'){
     S.watchlist = S.watchlist.filter(x => x.id !== f.id);
     const o = S.watched.reduce((m,x) => Math.max(m, x.o||0), 0) + 1;
-    S.watched.push(Object.assign({id: uid(), t: f.t, y: f.y, u: f.u, g: f.g, p: f.p, tr: f.tr, pp: f.pp, dr: f.dr, sc: f.sc, sid: f.sid, tm: f.tm, po: f.po, lang: f.lang, age: f.age, agex: f.agex, art: f.art, ivx: f.ivx, o}, upd));
+    S.watched.push(Object.assign({id: uid(), t: f.t, y: f.y, u: f.u, g: f.g, p: f.p, tr: f.tr, pp: f.pp, dr: f.dr, sc: f.sc, sid: f.sid, tm: f.tm, po: f.po, lang: f.lang, rau: f.rau, rkx: f.rkx, age: f.age, agex: f.agex, art: f.art, ivx: f.ivx, o}, upd));
     moved = f.t;
   } else {
     Object.assign(S.watched.find(x => x.id === f.id), upd);
@@ -542,7 +546,7 @@ const sgPick = {c:new Set(), g:new Set(), e:new Set(), l:new Set()};
 let sgBusy = false;
 // Batches are kept per chip combination ('' = All), so switching back shows the last batch without reloading.
 const sgKey = () => [...sgPick.c].concat([...sgPick.g].sort(), [...sgPick.e].sort(), [...sgPick.l].sort()).join(',');
-const sgLabel = () => (sgPick.c.has('tv') ? ['TV shows'] : []).concat(sgPick.c.has('top') ? ['High rated'] : []).concat(sgPick.c.has('art') ? ['Arthouse'] : []).concat([...sgPick.g].map(k => (CHIP_GENRES.find(g => g[0] === k) || [])[1]), [...sgPick.e].map(k => (ERAS.find(e => e[0] === k) || [])[1]), [...sgPick.l].map(k => (LANGS.find(e => e[0] === k) || [])[1])).filter(Boolean).join(' · ');
+const sgLabel = () => (sgPick.c.has('tv') ? ['TV shows'] : []).concat(sgPick.c.has('top') ? ['High rated'] : []).concat(sgPick.c.has('art') ? ['Arthouse'] : []).concat(sgPick.c.has('rau') ? ['Raunchy'] : []).concat([...sgPick.g].map(k => (CHIP_GENRES.find(g => g[0] === k) || [])[1]), [...sgPick.e].map(k => (ERAS.find(e => e[0] === k) || [])[1]), [...sgPick.l].map(k => (LANGS.find(e => e[0] === k) || [])[1])).filter(Boolean).join(' · ');
 function sgBatches(){
   if (!S.sugs) S.sugs = {};
   if (S.sug){ delete S.sug; }
@@ -646,6 +650,21 @@ async function inParallel(list, limit, fn){
   const worker = async () => { while (i < list.length){ const item = list[i++]; await fn(item); } };
   await Promise.all(Array.from({length: Math.min(limit, list.length)}, worker));
 }
+// "Raunchy": comedies TMDB tags with crude / sexual humour keywords (looked up by name once, kept on this device).
+const RAUNCHY_KEYWORDS = ['sex comedy', 'raunchy comedy', 'gross out comedy', 'gross-out comedy', 'teen sex comedy', 'crude humor', 'stoner comedy', 'sexual humor', 'toilet humor', 'buddy comedy'];
+let rauKw = null;
+async function loadRaunchy(){
+  if (rauKw) return rauKw;
+  try { const c = JSON.parse(localStorage.getItem('films-raunchy-kw-v1') || 'null'); if (c && c.ids.length){ rauKw = new Set(c.ids); return rauKw; } } catch(e) {}
+  if (!KEYS.tmdb) return null;
+  const ids = [];
+  await inParallel(RAUNCHY_KEYWORDS, 5, async name => {
+    try { const r = await tmdb('/search/keyword', {query: name}); const hit = (r.results || []).find(k => norm(k.name) === norm(name)); if (hit) ids.push(hit.id); } catch(e) {}
+  });
+  if (ids.length){ rauKw = new Set(ids); try { localStorage.setItem('films-raunchy-kw-v1', JSON.stringify({ids})); } catch(e) {} }
+  return rauKw;
+}
+const isRaunchy = x => !!rauKw && (x.g || []).includes('comedy') && (x.kw || []).some(k => rauKw.has(k));
 const ERA_RANGE = {new: [2024, 2100], '10s': [2010, 2023], '00s': [2000, 2009], old: [1880, 1999]};
 let xmasKeyword = null;
 async function refreshSug(){
@@ -670,6 +689,11 @@ async function refreshSug(){
     if (P.c.has('art')){   // Arthouse: start from your favourites that critics loved too
       const artsy = scored.filter(f => f.r >= 8 && f.sc && (f.sc.mc >= 70 || f.sc.rt >= 90) && (!P.g.size || matches(f, PG))).sort(() => Math.random() - 0.5).slice(0, 24);
       if (artsy.length >= 3) seeds = artsy;
+    }
+    if (P.c.has('rau')){   // Raunchy: start from your favourite raunchy comedies
+      await loadRaunchy();
+      const rs = scored.filter(f => f.rau && f.r >= 6.5);
+      if (rs.length >= 2) seeds = rs.concat(seeds.filter(f => !rs.includes(f))).slice(0, 24);
     }
     if (P.c.has('tv')){   // shows lead to shows: start from your favourite series
       const shows = scored.filter(f => /^tv:/.test(f.tm));
@@ -728,7 +752,7 @@ async function refreshSug(){
         if (P.c.has('art') ? !isArthouse(o, x) : !isKnown(o, x)) return;   // arthouse: curated or critics' pick; otherwise: well known
         if (P.c.has('top') && !isAcclaimed(o, x)) return;        // High rated: critics/awards too
         if (isKids(x, o) && !P.g.has('anim_kids')) return;       // kids' films only with "Animation · all ages"
-        const it = {id: uid(), tm: x.tm, t: x.t, y: x.y, dr: x.dr, g: x.g, p: x.p, tr: x.tr, po: x.po, lang: x.lang, why: c.why, fb: c.fb || '', art: isArthouse(o, x) ? 1 : undefined, age: x.anim ? ageOf(x, o) : undefined, agex: x.anim ? 1 : undefined, aw: o && o.Awards && o.Awards !== 'N/A' ? o.Awards : ''};
+        const it = {id: uid(), tm: x.tm, t: x.t, y: x.y, dr: x.dr, g: x.g, p: x.p, tr: x.tr, po: x.po, lang: x.lang, rau: isRaunchy(x) ? 1 : undefined, rkx: rauKw ? 1 : undefined, why: c.why, fb: c.fb || '', art: isArthouse(o, x) ? 1 : undefined, age: x.anim ? ageOf(x, o) : undefined, agex: x.anim ? 1 : undefined, aw: o && o.Awards && o.Awards !== 'N/A' ? o.Awards : ''};
         if (wantXmas && !it.g.includes('christmas')) it.g = it.g.concat('christmas').slice(-3);
         const sc = await ratingsFor(x); if (sc) it.sc = sc;
         if (!matches(it, P) || items.length >= 15) return;   // the full details didn't fit the chosen categories after all
@@ -746,8 +770,9 @@ async function refreshSug(){
       const params = P.c.has('art')
         ? {sort_by: 'vote_count.desc', 'vote_count.gte': 200, 'vote_average.gte': 6.8, without_genres: '10770,10751', with_companies: (await arthouseCompanies()).join('|')}
         : {sort_by: 'vote_count.desc', 'vote_count.gte': 1000, 'vote_average.gte': P.c.has('top') ? 7.3 : 6.6, without_genres: '10770'};
-      const gids = [...P.g].flatMap(k => OUR_TO_TMDB[k] || []);
+      const gids = [...P.g].flatMap(k => OUR_TO_TMDB[k] || []).concat(P.c.has('rau') ? [35] : []);
       if (gids.length) params.with_genres = gids.join('|');
+      if (P.c.has('rau') && rauKw) params.with_keywords = [...rauKw].join('|');
       if (wantXmas){
         if (!xmasKeyword){ const kw = await tmdb('/search/keyword', {query: 'christmas'}); xmasKeyword = ((kw.results || []).find(k => k.name.toLowerCase() === 'christmas') || (kw.results || [])[0] || {}).id; }
         if (xmasKeyword) params.with_keywords = xmasKeyword;
@@ -791,7 +816,7 @@ function renderSug(){
   $('sgClear').style.display = items.length ? '' : 'none';
   const ch = $('sgChips'); ch.innerHTML = '';
   const grp = k => sgPick[groupOf(k)];
-  [[['all','All'],['top','High rated'],['art','Arthouse'],['tv','TV shows']].concat(CHIP_GENRES), ERAS, LANGS].forEach((row, ri) => {
+  [[['all','All'],['top','High rated'],['art','Arthouse'],['tv','TV shows'],['rau','Raunchy']].concat(CHIP_GENRES), ERAS, LANGS].forEach((row, ri) => {
     if (ri) ch.appendChild(el('span', {class:'sep'}));
     for (const [k,l] of row){
       const on = k === 'all' ? !key : grp(k).has(k);
@@ -821,7 +846,7 @@ function renderSug(){
       : el('div', {style:'display:flex;flex-direction:column;gap:6px'},
           el('button', {class:'btn small primary', text:'+ Add', onclick: () => addSuggestion(it)}),
           el('button', {class:'btn small', text:'✕ Not for me', onclick: () => notForMe(it)}),
-          el('button', {class:'btn small', text:'✓ Seen it', onclick: () => openRate({id: uid(), t: it.t, y: it.y, g: it.g || [], p: it.p || '', tr: it.tr || null, tm: it.tm, po: it.po, lang: it.lang, age: it.age, agex: it.agex, art: it.art, dr: it.dr || '', sc: it.sc ? Object.assign({}, it.sc) : undefined, sid: it.id, r: null}, 'move')}));
+          el('button', {class:'btn small', text:'✓ Seen it', onclick: () => openRate({id: uid(), t: it.t, y: it.y, g: it.g || [], p: it.p || '', tr: it.tr || null, tm: it.tm, po: it.po, lang: it.lang, rau: it.rau, rkx: it.rkx, age: it.age, agex: it.agex, art: it.art, dr: it.dr || '', sc: it.sc ? Object.assign({}, it.sc) : undefined, sid: it.id, r: null}, 'move')}));
     const po = it.po ? el('img', {class:'po tap', src: posterURL(it), alt:'Poster of ' + it.t, loading:'lazy', onclick: () => showPoster(it)}) : el('div', {class:'po'});
     ul.appendChild(el('li', {class:'film'}, po, info, btns, more));
   }
@@ -835,7 +860,7 @@ function notForMe(it){
 }
 function addSuggestion(it){
   if (S.watchlist.some(x => keyOf(x) === keyOf(it))){ flash('Already on your list'); return; }
-  const f = {id: uid(), t: it.t, y: it.y, d: today(), c: 'other', g: it.g || [], n: '', p: it.p || '', tr: it.tr || null, tm: it.tm, po: it.po, lang: it.lang, age: it.age, agex: it.agex, art: it.art, ivx: it.art !== undefined ? 1 : undefined, dr: it.dr || '', src: 's', sid: it.id, why: it.why || ''};
+  const f = {id: uid(), t: it.t, y: it.y, d: today(), c: 'other', g: it.g || [], n: '', p: it.p || '', tr: it.tr || null, tm: it.tm, po: it.po, lang: it.lang, rau: it.rau, rkx: it.rkx, age: it.age, agex: it.agex, art: it.art, ivx: it.art !== undefined ? 1 : undefined, dr: it.dr || '', src: 's', sid: it.id, why: it.why || ''};
   if (it.sc) f.sc = Object.assign({}, it.sc);
   S.watchlist.push(f); added = f.t;
   commit(); renderSug();
