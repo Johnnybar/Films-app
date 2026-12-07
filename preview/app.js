@@ -678,16 +678,10 @@ async function refreshSug(){
     // Films you loved more than critics did (your guilty pleasures) count extra, so broad comedies aren't drowned out by prestige picks.
     const boost = new Map(seeds.map(s => { const crit = avgScore(s); return [s, crit != null && s.r * 10 - crit >= 15 ? 1.5 : 1]; }));   // a different mix of favourites each refresh
     const cand = new Map();
-    // "Not for me": never suggest those films again, nor films TMDB lists as similar to them, nor films by the same director.
-    const nope = (S.nope || []).filter(n => n.tm);
-    const nopeIds = new Set(nope.map(n => n.tm)), nopeSim = new Set();
-    const nopeDirs = new Set(nope.map(n => n.dr).filter(d => d && !/^created by/i.test(d)));
-    await inParallel(nope.slice(-20), 6, async n => {
-      const [ty, id] = n.tm.split(':');
-      try { const r = await tmdb('/' + ty + '/' + id + '/recommendations'); (r.results || []).slice(0, 12).forEach(x => nopeSim.add((x.media_type || ty) + ':' + x.id)); } catch(e) {}
-    });
+    // "Not for me": never suggest those exact films again.
+    const nopeIds = new Set((S.nope || []).map(n => n.tm).filter(Boolean));
     const ok = (x, type) => {
-      if (nopeIds.has(type + ':' + x.id) || nopeSim.has(type + ':' + x.id)) return false;
+      if (nopeIds.has(type + ':' + x.id)) return false;
       const yr = parseInt((x.release_date || x.first_air_date || '').slice(0, 4), 10);
       if ((type === 'tv') !== P.c.has('tv')) return false;   // films only, unless the TV shows chip is on
       if (!yr || haveIds.has(type + ':' + x.id) || haveKeys.has(norm(x.title || x.name)) || prev.has(type + ':' + x.id)) return false;
@@ -730,7 +724,6 @@ async function refreshSug(){
       try {
         const x = fromDetails(await tmdbDetails(c.type, c.x.id), c.type);
         if (c.type === 'movie' && x.runtime && x.runtime < 70) return;   // shorts
-        if (x.dr && nopeDirs.has(x.dr)) return;   // same director as a film you marked "Not for me"
         const o = await omdbFor(x);
         if (P.c.has('art') ? !isArthouse(o, x) : !isKnown(o, x)) return;   // arthouse: curated or critics' pick; otherwise: well known
         if (P.c.has('top') && !isAcclaimed(o, x)) return;        // High rated: critics/awards too
@@ -838,7 +831,7 @@ function notForMe(it){
   if (!S.nope.some(n => n.tm === it.tm)) S.nope.push({tm: it.tm, t: it.t, y: it.y, dr: it.dr || '', d: today()});
   const b = sgBatches().last; if (b) b.items = b.items.filter(x => x.id !== it.id);
   commit(true); renderSug();
-  flash('Got it — fewer films like “' + it.t + '”. Undo in Settings.');
+  flash('“' + it.t + '” won’t be suggested again. Undo in Settings.');
 }
 function addSuggestion(it){
   if (S.watchlist.some(x => keyOf(x) === keyOf(it))){ flash('Already on your list'); return; }
