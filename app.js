@@ -567,7 +567,7 @@ function isArthouse(o, x){
   const mc = parseInt(o.Metascore, 10);
   const votes = parseInt(String(o.imdbVotes || '0').replace(/,/g, ''), 10);
   const recent = x.y && x.y >= new Date().getFullYear() - 1;
-  if (votes < (recent ? 2000 : 5000) || votes > 400000) return false;
+  if (votes < (recent ? 2000 : 5000)) return false;   // real release; big arthouse hits are fine too
   const festival = x.type === 'movie' && festivalIds && festivalIds.has(String(x.tmdbId));
   const studio = artStudioIds && (x.companies || []).some(id => artStudioIds.includes(id));
   return festival || studio || mc >= 70;
@@ -638,6 +638,12 @@ async function loadFestivals(){
   festivalIds = ids;
   return ids;
 }
+// Runs fn over items with at most `limit` running at once.
+async function inParallel(list, limit, fn){
+  let i = 0;
+  const worker = async () => { while (i < list.length){ const item = list[i++]; await fn(item); } };
+  await Promise.all(Array.from({length: Math.min(limit, list.length)}, worker));
+}
 const ERA_RANGE = {new: [2024, 2100], '10s': [2010, 2023], '00s': [2000, 2009], old: [1880, 1999]};
 let xmasKeyword = null;
 async function refreshSug(){
@@ -686,12 +692,13 @@ async function refreshSug(){
     };
     const wantXmas = P.g.has('christmas');
     let n = 0;
-    if (!wantXmas) for (const s of seeds){
-      say('Looking at films like your favourites… ' + (++n) + ' of ' + seeds.length);
+    // Step 2: "films like this" for each starting film, several at a time.
+    const fetchSeed = async s => {
       const [type, id] = s.tm.split(':');
-      let res; try { res = await tmdb('/' + type + '/' + id + '/recommendations'); } catch(e){ if (e.code === 'bad_key') throw e; continue; }
+      let res; try { res = await tmdb('/' + type + '/' + id + '/recommendations'); } catch(e){ if (e.code === 'bad_key') throw e; return; }
       if (res.total_pages > 1){ try { const r2 = await tmdb('/' + type + '/' + id + '/recommendations', {page: 2}); res.results = (res.results || []).concat(r2.results || []); } catch(e){} }
       if (P.g.size || P.e.size){ try { const r3 = await tmdb('/' + type + '/' + id + '/similar'); res.results = (res.results || []).concat(r3.results || []); } catch(e){} }
+      say('Looking at films like your favourites… ' + (++n) + ' of ' + seeds.length);
       (res.results || []).forEach((x, i) => {
         const t = x.media_type || type;
         if ((t !== 'movie' && t !== 'tv') || !ok(x, t)) return;
@@ -700,13 +707,39 @@ async function refreshSug(){
         c.w += w; if (w > c.best){ c.best = w; c.why = s.t; }
         cand.set(k, c);
       });
-    }
-    // Not enough? Top-rated films in the chosen categories.
-    if (cand.size < 15){
-      say('Adding popular, well-reviewed ' + (label ? label.toLowerCase() + ' ' : '') + 'films…');
-      // Backup when your favourites don't lead to enough: widely seen and well reviewed, not TMDB's fan-score top list.
+    };
+    if (!wantXmas) await inParallel(seeds, 6, fetchSeed);
+    // Steps 3–5: check candidates in detail (reviews, audience, awards) and keep those that pass every chip.
+    const items = [], seenK = new Set();
+    let checks = 0;
+    const MAX_CHECKS = 45;   // keeps each search to at most ~45 OMDb lookups
+    const check = async c => {
+      if (items.length >= 15 || checks >= MAX_CHECKS || seenK.has(c.type + ':' + c.x.id)) return;
+      seenK.add(c.type + ':' + c.x.id); checks++;
+      try {
+        const x = fromDetails(await tmdbDetails(c.type, c.x.id), c.type);
+        if (c.type === 'movie' && x.runtime && x.runtime < 70) return;   // shorts
+        const o = await omdbFor(x);
+        if (P.c.has('art') ? !isArthouse(o, x) : !isKnown(o, x)) return;   // arthouse: curated or critics' pick; otherwise: well known
+        if (P.c.has('top') && !isAcclaimed(o, x)) return;        // High rated: critics/awards too
+        if (isKids(x, o) && !P.g.has('anim_kids')) return;       // kids' films only with "Animation · all ages"
+        const it = {id: uid(), tm: x.tm, t: x.t, y: x.y, dr: x.dr, g: x.g, p: x.p, tr: x.tr, po: x.po, lang: x.lang, why: c.why, fb: c.fb || '', art: isArthouse(o, x) ? 1 : undefined, age: x.anim ? ageOf(x, o) : undefined, agex: x.anim ? 1 : undefined, aw: o && o.Awards && o.Awards !== 'N/A' ? o.Awards : ''};
+        if (wantXmas && !it.g.includes('christmas')) it.g = it.g.concat('christmas').slice(-3);
+        const sc = await ratingsFor(x); if (sc) it.sc = sc;
+        if (!matches(it, P) || items.length >= 15) return;   // the full details didn't fit the chosen categories after all
+        items.push(it);
+        say('Checking reviews and awards… ' + items.length + ' of 15 found');
+      } catch(e){ if (e.code === 'bad_key') throw e; }
+    };
+    const ranked = [...cand.values()].sort((a,b) => b.w - a.w || b.x.vote_average - a.x.vote_average);
+    say('Checking reviews and awards…');
+    await inParallel(ranked.slice(0, 30), 5, check);
+    // Not enough passed? Only now add backup films (arthouse studios, or popular well-reviewed films) and check those too.
+    if (items.length < 15 && checks < MAX_CHECKS){
+      say('Adding more ' + (P.c.has('art') ? 'arthouse' : 'popular, well-reviewed') + ' films…');
+      const backup = [];
       const params = P.c.has('art')
-        ? {sort_by: 'vote_average.desc', 'vote_count.gte': 200, 'vote_average.gte': 6.8, without_genres: '10770,10751', with_companies: (await arthouseCompanies()).join('|')}
+        ? {sort_by: 'vote_count.desc', 'vote_count.gte': 200, 'vote_average.gte': 6.8, without_genres: '10770,10751', with_companies: (await arthouseCompanies()).join('|')}
         : {sort_by: 'vote_count.desc', 'vote_count.gte': 1000, 'vote_average.gte': P.c.has('top') ? 7.3 : 6.6, without_genres: '10770'};
       const gids = [...P.g].flatMap(k => OUR_TO_TMDB[k] || []);
       if (gids.length) params.with_genres = gids.join('|');
@@ -725,32 +758,14 @@ async function refreshSug(){
         if (params.with_genres) params.with_genres = params.with_genres.replace(/\b(28|12)\b/g, '10759').replace(/\b(878|14)\b/g, '10765');
         delete params.with_companies;
       }
-      for (let page = 1; page <= 5 && cand.size < 60; page++){
+      for (let page = 1; page <= 5 && backup.length < 60; page++){
         const res = await tmdb('/discover/' + dtype, Object.assign({page}, params));
-        for (const x of res.results || []) if (ok(x, dtype) && !cand.has(dtype + ':' + x.id)) cand.set(dtype + ':' + x.id, {x, type: dtype, w: 0.1 * x.vote_average / 10, why: '', fb: P.c.has('art') ? 'From an arthouse studio (A24, Neon, Mubi…)' : 'Popular, well-reviewed ' + (label ? label.toLowerCase() : 'pick')});
+        for (const x of res.results || []) if (ok(x, dtype) && !cand.has(dtype + ':' + x.id)) backup.push({x, type: dtype, why: '', fb: P.c.has('art') ? 'From an arthouse studio' : 'Popular, well-reviewed ' + (label ? label.toLowerCase() : 'pick')});
         if (page >= (res.total_pages || 1)) break;
       }
+      await inParallel(backup, 5, check);
     }
-    const top = [...cand.values()].sort((a,b) => b.w - a.w || b.x.vote_average - a.x.vote_average).slice(0, 60);
-    if (!top.length) throw {code: 'empty'};
-    const items = [];
-    for (let i = 0; i < top.length && items.length < 15; i++){
-      say('Checking reviews and awards… ' + items.length + ' of 15 found');
-      const c = top[i];
-      try {
-        const x = fromDetails(await tmdbDetails(c.type, c.x.id), c.type);
-        if (c.type === 'movie' && x.runtime && x.runtime < 70) continue;   // shorts
-        const o = await omdbFor(x);
-        if (P.c.has('art') ? !isArthouse(o, x) : !isKnown(o, x)) continue;   // arthouse: acclaimed but not a mainstream hit; otherwise: well known
-        if (P.c.has('top') && !isAcclaimed(o, x)) continue;        // High rated: critics/awards too
-        if (isKids(x, o) && !P.g.has('anim_kids')) continue;       // kids' films only with "Animation · all ages"
-        const it = {id: uid(), tm: x.tm, t: x.t, y: x.y, dr: x.dr, g: x.g, p: x.p, tr: x.tr, po: x.po, lang: x.lang, why: c.why, fb: c.fb || '', art: isArthouse(o, x) ? 1 : undefined, age: x.anim ? ageOf(x, o) : undefined, agex: x.anim ? 1 : undefined, aw: o && o.Awards && o.Awards !== 'N/A' ? o.Awards : ''};
-        if (wantXmas && !it.g.includes('christmas')) it.g = it.g.concat('christmas').slice(-3);
-        const sc = await ratingsFor(x); if (sc) it.sc = sc;
-        if (!matches(it, P)) continue;   // the full details didn't fit the chosen categories after all
-        items.push(it);
-      } catch(e){ if (e.code === 'bad_key') throw e; }
-    }
+    if (!items.length) throw {code: 'empty'};
     sgBatches().last = {ts: today(), items, src: 'tmdb', label};   // one batch; the chips then filter it
     $('sgMsg').textContent = omdbLimited ? (omdbBad ? 'Your OMDb key isn’t working — check Settings' : 'OMDb’s daily limit is used up') : '';
     commit();
