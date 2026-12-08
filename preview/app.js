@@ -86,6 +86,8 @@ function fromDetails(d, type){
     runtime: d.runtime || (d.episode_run_time || [])[0] || null, votes: d.vote_count || 0,
     lang: d.original_language || '',
     kw: ((d.keywords && (d.keywords.keywords || d.keywords.results)) || []).map(k => k.id),
+    kwn: ((d.keywords && (d.keywords.keywords || d.keywords.results)) || []).map(k => k.name),
+    dirs: [...new Set(dirs)], cast: ((d.credits && d.credits.cast) || []).slice(0, 10).map(c => c.name),
     gids: (d.genres || []).map(x => x.id), cert: usCert(d),
     fam: (d.genres || []).some(x => x.id === 10751 || x.id === 10762), anim: (d.genres || []).some(x => x.id === 16),
   };
@@ -728,6 +730,23 @@ function isRaunchy(x){
 }
 const ERA_RANGE = {new: [2024, 2100], '10s': [2010, 2023], '00s': [2000, 2009], old: [1880, 1999]};
 let xmasKeyword = null;
+// A short "why it's similar" line: same director or actors, shared TMDB keywords (the vibe), else the film's own keywords.
+const BORING_KW = /stinger|woman director|based on|duringcredits|aftercredits|^\d{4}s$|^sequel$|^remake$/i;
+function vibeLine(a, b){
+  if (!b) return '';
+  const parts = [];
+  if (a){
+    const dir = (b.dirs || []).filter(n => (a.dirs || []).includes(n));
+    if (dir.length) parts.push('Also by ' + dir[0]);
+    const cast = (b.cast || []).filter(n => (a.cast || []).includes(n) && !dir.includes(n)).slice(0, 2);
+    if (cast.length) parts.push('With ' + cast.join(', '));
+  }
+  const own = (b.kwn || []).filter(k => !BORING_KW.test(k));
+  const shared = a ? own.filter(k => (a.kwn || []).includes(k)).slice(0, 3) : [];
+  if (shared.length) parts.push('Both: ' + shared.join(', '));
+  else if (own.length) parts.push(own.slice(0, 3).join(', '));
+  return parts.join(' · ');
+}
 // like: a film to base this search on alone ("More like this"); otherwise your favourites and the chips.
 async function refreshSug(like){
   if (sgBusy) return;
@@ -801,8 +820,8 @@ async function refreshSug(like){
         const t = x.media_type || type;
         if ((t !== 'movie' && t !== 'tv') || !ok(x, t)) return;
         const k = t + ':' + x.id, w = (s.r - 6) * Math.max(0.2, 1 - i / 60) * boost.get(s);
-        const c = cand.get(k) || {x, type: t, w: 0, why: like ? '' : s.t, fb: like ? 'Like ' + like.t : '', best: 0};
-        c.w += w; if (w > c.best && !like){ c.best = w; c.why = s.t; }
+        const c = cand.get(k) || {x, type: t, w: 0, why: like ? '' : s.t, seed: s.tm, fb: like ? 'Like ' + like.t : '', best: 0};
+        c.w += w; if (w > c.best && !like){ c.best = w; c.why = s.t; c.seed = s.tm; }
         cand.set(k, c);
       });
     };
@@ -811,6 +830,12 @@ async function refreshSug(like){
     const items = [], seenK = new Set();
     let checks = 0;
     const MAX_CHECKS = 45;   // keeps each search to at most ~45 OMDb lookups
+    const seedInfo = new Map();   // the starting films' own details, for the "why it's similar" line
+    const seedDetails = tm => {
+      if (!tm) return Promise.resolve(null);
+      if (!seedInfo.has(tm)){ const [ty, id] = tm.split(':'); seedInfo.set(tm, tmdbDetails(ty, id).then(d => fromDetails(d, ty)).catch(() => null)); }
+      return seedInfo.get(tm);
+    };
     const check = async c => {
       if (items.length >= 15 || checks >= MAX_CHECKS || seenK.has(c.type + ':' + c.x.id)) return;
       seenK.add(c.type + ':' + c.x.id); checks++;
@@ -822,6 +847,7 @@ async function refreshSug(like){
         if (P.c.has('top') && !isAcclaimed(o, x)) return;        // High rated: critics/awards too
         if (isKids(x, o) && !P.g.has('anim_kids')) return;       // kids' films only with "Animation · all ages"
         const it = {id: uid(), tm: x.tm, t: x.t, y: x.y, dr: x.dr, g: x.g, p: x.p, tr: x.tr, po: x.po, lang: x.lang, rau: isRaunchy(x) ? 1 : undefined, rk2: 1, why: c.why, fb: c.fb || '', art: isArthouse(o, x) ? 1 : undefined, age: x.anim ? ageOf(x, o) : undefined, agex: x.anim ? 1 : undefined, aw: o && o.Awards && o.Awards !== 'N/A' ? o.Awards : ''};
+        it.vibe = vibeLine(await seedDetails(c.seed), x);
         if (wantXmas && !it.g.includes('christmas')) it.g = it.g.concat('christmas').slice(-3);
         const sc = await ratingsFor(x); if (sc) it.sc = sc;
         if (!matches(it, P) || items.length >= 15) return;   // the full details didn't fit the chosen categories after all
@@ -900,7 +926,8 @@ function renderSug(){
       it.tm ? el('div', {class:'m2'}, el('button', {class:'btn small', text:'✦ More like this', onclick: e => { e.stopPropagation(); moreLike(it); }})) : null);
     const info = el('div', {style:'flex:1;min-width:0;cursor:pointer', onclick: () => { more.style.display = more.style.display === 'none' ? '' : 'none'; }},
       el('div', {class:'title', text: it.t}), el('div', {class:'meta', text: meta}),
-      it.why ? el('div', {class:'meta', style:'font-size:12px', text: 'Because you loved ' + it.why}) : it.fb ? el('div', {class:'meta', style:'font-size:12px', text: it.fb}) : null);
+      it.why ? el('div', {class:'meta', style:'font-size:12px', text: 'Because you loved ' + it.why}) : it.fb ? el('div', {class:'meta', style:'font-size:12px', text: it.fb}) : null,
+      it.vibe ? el('div', {class:'meta', style:'font-size:12px;font-style:italic', text: it.vibe}) : null);
     const seen = S.watched.some(f => f.sid === it.id);
     const btns = isAdded ? el('span', {class:'meta', style:'white-space:nowrap', text: seen ? '✓ Watched' : '✓ Added'})
       : el('div', {style:'display:flex;flex-direction:column;gap:6px'},
