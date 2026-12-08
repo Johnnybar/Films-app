@@ -170,6 +170,7 @@ async function commitFill(){
 let backfilling = false;
 async function backfill(){
   if (backfilling || !KEYS.tmdb) return;
+  if (PREVIEW) return;   // the preview never refreshes posters/details in the background, so it doesn't spend TMDB/OMDb calls
   if (!S.mig4){   // 7 Dec: Arthouse now uses festival and studio data, so re-check every film once
     for (const f of S.watchlist.concat(S.watched)) delete f.ivx;
     S.mig4 = 1;
