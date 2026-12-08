@@ -448,6 +448,7 @@ function render(){
       m2.appendChild(el('a', {href: filmURL(f), target:'_blank', rel:'noopener', text: 'Letterboxd ↗'}));
       if (f.tm){ const [ty, id] = f.tm.split(':'); m2.appendChild(document.createTextNode(' · ')); m2.appendChild(el('a', {href: 'https://www.themoviedb.org/' + ty + '/' + id, target:'_blank', rel:'noopener', text: 'TMDB ↗'})); }
       more.appendChild(m2);
+      if (f.tm) more.appendChild(el('div', {class:'m2'}, el('button', {class:'btn small', text:'✦ More like this', onclick: e => { e.stopPropagation(); moreLike(f); }})));
       return more;
     };
     // Open/close just this row — no full re-render, so it's instant even on a phone.
@@ -523,6 +524,7 @@ function openFilmDlg(f, which){
   $('addHead').textContent = f ? 'Edit film' : 'Add a film';
   $('addSave').textContent = f ? 'Save' : 'Add';
   $('addDelete').style.display = f ? '' : 'none';
+  $('addLike').style.display = f && f.tm ? '' : 'none';
   $('addSeenL').style.display = f ? 'none' : '';
   $('addCat').style.display = $('addCatL').style.display = 'none';   // lists retired 25 Nov 2026; genres and sorting cover it
   $('addTitle').value = f ? f.t : '';
@@ -538,6 +540,14 @@ function openFilmDlg(f, which){
   $('addDlg').showModal(); if (!f) $('addTitle').focus();
 }
 $('addBtn').onclick = () => openFilmDlg(null);
+// "More like this": suggestions based on this one film only.
+function moreLike(f){
+  if (!f || !f.tm || sgBusy) return;
+  if ($('addDlg').open) $('addDlg').close();
+  if (!$('sgDlg').open){ $('sgMsg').textContent = ''; $('sgDlg').showModal(); }
+  refreshSug(f);
+}
+$('addLike').onclick = () => editCtx && moreLike(editCtx.f);
 $('addCancel').onclick = () => $('addDlg').close();
 $('addDelete').onclick = () => { const {f, which} = editCtx; $('addDlg').close(); removeFilm(f, which); };
 $('addSave').onclick = () => {
@@ -718,13 +728,15 @@ function isRaunchy(x){
 }
 const ERA_RANGE = {new: [2024, 2100], '10s': [2010, 2023], '00s': [2000, 2009], old: [1880, 1999]};
 let xmasKeyword = null;
-async function refreshSug(){
+// like: a film to base this search on alone ("More like this"); otherwise your favourites and the chips.
+async function refreshSug(like){
   if (sgBusy) return;
   if (!KEYS.tmdb){ $('sgMsg').textContent = 'Add your TMDB key in Settings first.'; return; }
-  const key = sgKey(), label = sgLabel(), P = {c: new Set(sgPick.c), g: new Set(sgPick.g), e: new Set(sgPick.e), l: new Set(sgPick.l)};
+  if (like){ for (const g of ['c','g','e','l']) sgPick[g].clear(); if (/^tv:/.test(like.tm)) sgPick.c.add('tv'); }
+  const key = sgKey(), label = like ? 'films like ' + like.t : sgLabel(), P = {c: new Set(sgPick.c), g: new Set(sgPick.g), e: new Set(sgPick.e), l: new Set(sgPick.l)};
   sgBusy = true; $('sgRefresh').disabled = true;
   const say = t => { if (sgKey() === key) $('sgMsg').textContent = t; };
-  say('Finding ' + (label ? label.toLowerCase() + ' ' : '') + 'picks you might like…');
+  say(like ? 'Finding films like ' + like.t + '…' : 'Finding ' + (label ? label.toLowerCase() + ' ' : '') + 'picks you might like…');
   if (P.c.has('art')){ say('Loading festival films…'); await Promise.all([loadFestivals(), arthouseCompanies()]); }
   try {
     const all = S.watchlist.concat(S.watched);
@@ -746,10 +758,11 @@ async function refreshSug(){
       const rs = scored.filter(f => f.rau && f.r >= 6.5);
       if (rs.length >= 2) seeds = rs.concat(seeds.filter(f => !rs.includes(f))).slice(0, 24);
     }
-    if (P.c.has('tv')){   // shows lead to shows: start from your favourite series
+    if (P.c.has('tv') && !like){   // shows lead to shows: start from your favourite series
       const shows = scored.filter(f => /^tv:/.test(f.tm));
       if (shows.length) seeds = shows.slice(0, 24);
     }
+    if (like) seeds = [Object.assign({}, like, {r: 9})];   // "More like this": just this one film
     // Films you loved more than critics did (your guilty pleasures) count extra, so broad comedies aren't drowned out by prestige picks.
     const boost = new Map(seeds.map(s => { const crit = avgScore(s); return [s, crit != null && s.r * 10 - crit >= 15 ? 1.5 : 1]; }));   // a different mix of favourites each refresh
     const cand = new Map();
@@ -778,14 +791,18 @@ async function refreshSug(){
       const [type, id] = s.tm.split(':');
       let res; try { res = await tmdb('/' + type + '/' + id + '/recommendations'); } catch(e){ if (e.code === 'bad_key') throw e; return; }
       if (res.total_pages > 1){ try { const r2 = await tmdb('/' + type + '/' + id + '/recommendations', {page: 2}); res.results = (res.results || []).concat(r2.results || []); } catch(e){} }
-      if (P.g.size || P.e.size){ try { const r3 = await tmdb('/' + type + '/' + id + '/similar'); res.results = (res.results || []).concat(r3.results || []); } catch(e){} }
-      say('Looking at films like your favourites… ' + (++n) + ' of ' + seeds.length);
+      if (like){   // one film only: dig deeper into its recommendations and similar films
+        for (const [path, pg] of [['recommendations', 3], ['similar', 1], ['similar', 2]]){
+          try { const r = await tmdb('/' + type + '/' + id + '/' + path, {page: pg}); res.results = (res.results || []).concat(r.results || []); } catch(e){}
+        }
+      } else if (P.g.size || P.e.size){ try { const r3 = await tmdb('/' + type + '/' + id + '/similar'); res.results = (res.results || []).concat(r3.results || []); } catch(e){} }
+      say(like ? 'Looking at films like ' + like.t + '…' : 'Looking at films like your favourites… ' + (++n) + ' of ' + seeds.length);
       (res.results || []).forEach((x, i) => {
         const t = x.media_type || type;
         if ((t !== 'movie' && t !== 'tv') || !ok(x, t)) return;
         const k = t + ':' + x.id, w = (s.r - 6) * Math.max(0.2, 1 - i / 60) * boost.get(s);
-        const c = cand.get(k) || {x, type: t, w: 0, why: s.t, best: 0};
-        c.w += w; if (w > c.best){ c.best = w; c.why = s.t; }
+        const c = cand.get(k) || {x, type: t, w: 0, why: like ? '' : s.t, fb: like ? 'Like ' + like.t : '', best: 0};
+        c.w += w; if (w > c.best && !like){ c.best = w; c.why = s.t; }
         cand.set(k, c);
       });
     };
@@ -816,7 +833,7 @@ async function refreshSug(){
     say('Checking reviews and awards…');
     await inParallel(ranked.slice(0, 30), 5, check);
     // Not enough passed? Only now add backup films (arthouse studios, or popular well-reviewed films) and check those too.
-    if (items.length < 15 && checks < MAX_CHECKS){
+    if (items.length < 15 && checks < MAX_CHECKS && !like){
       say('Adding more ' + (P.c.has('art') ? 'arthouse' : 'popular, well-reviewed') + ' films…');
       const backup = [];
       const params = P.c.has('art')
@@ -847,13 +864,13 @@ async function refreshSug(){
       }
       await inParallel(backup, 5, check);
     }
-    if (!items.length) throw {code: 'empty'};
+    if (!items.length) throw {code: like ? 'empty_like' : 'empty'};
     sgBatches().last = {ts: today(), items, src: 'tmdb', label};   // one batch; the chips then filter it
     $('sgMsg').textContent = omdbLimited ? (omdbBad ? 'Your OMDb key isn’t working — check Settings' : 'OMDb’s daily limit is used up') : '';
     commit();
   } catch(e){
     const c = (e && e.code) || '';
-    say(omdbLimited ? (omdbBad ? 'Your OMDb key isn’t working — check Settings' : 'OMDb’s daily limit is used up') : c === 'bad_key' ? 'Your TMDB key isn’t working — check Settings.' : c === 'empty' ? 'Nothing new found for this combination. Try fewer filters.' : 'Couldn’t get suggestions. Check your connection and try Refresh again.');
+    say(omdbLimited ? (omdbBad ? 'Your OMDb key isn’t working — check Settings' : 'OMDb’s daily limit is used up') : c === 'bad_key' ? 'Your TMDB key isn’t working — check Settings.' : c === 'empty' ? 'Nothing new found for this combination. Try fewer filters.' : c === 'empty_like' ? 'Nothing new found that’s like ' + like.t + '.' : 'Couldn’t get suggestions. Check your connection and try Refresh again.');
   }
   sgBusy = false; $('sgRefresh').disabled = false; renderSug();
 }
@@ -879,7 +896,8 @@ function renderSug(){
     const more = el('div', {class:'more', style:'display:none'}, el('div', {text: it.p || 'No premise.'}),
       it.dr ? el('div', {class:'m2', text: (/^created by/i.test(it.dr) ? '' : 'Directed by ') + it.dr}) : null,
       it.aw ? el('div', {class:'m2', text: '🏆 ' + it.aw}) : null,
-      el('div', {class:'m2'}, el('a', {href: trailerURL(it), target:'_blank', rel:'noopener', text:'▶ Trailer'})));
+      el('div', {class:'m2'}, el('a', {href: trailerURL(it), target:'_blank', rel:'noopener', text:'▶ Trailer'})),
+      it.tm ? el('div', {class:'m2'}, el('button', {class:'btn small', text:'✦ More like this', onclick: e => { e.stopPropagation(); moreLike(it); }})) : null);
     const info = el('div', {style:'flex:1;min-width:0;cursor:pointer', onclick: () => { more.style.display = more.style.display === 'none' ? '' : 'none'; }},
       el('div', {class:'title', text: it.t}), el('div', {class:'meta', text: meta}),
       it.why ? el('div', {class:'meta', style:'font-size:12px', text: 'Because you loved ' + it.why}) : it.fb ? el('div', {class:'meta', style:'font-size:12px', text: it.fb}) : null);
