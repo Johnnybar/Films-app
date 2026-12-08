@@ -66,7 +66,7 @@ async function findOnTMDB(t, y){
   return r ? {type: r.media_type, id: r.id} : null;
 }
 async function tmdbDetails(type, id){
-  return tmdb('/' + type + '/' + id, {append_to_response: 'credits,videos,external_ids,keywords'});
+  return tmdb('/' + type + '/' + id, {append_to_response: 'credits,videos,external_ids,keywords,' + (type === 'tv' ? 'content_ratings' : 'release_dates')});
 }
 // Turns TMDB details into our film fields.
 function fromDetails(d, type){
@@ -86,8 +86,16 @@ function fromDetails(d, type){
     runtime: d.runtime || (d.episode_run_time || [])[0] || null, votes: d.vote_count || 0,
     lang: d.original_language || '',
     kw: ((d.keywords && (d.keywords.keywords || d.keywords.results)) || []).map(k => k.id),
+    gids: (d.genres || []).map(x => x.id), cert: usCert(d),
     fam: (d.genres || []).some(x => x.id === 10751 || x.id === 10762), anim: (d.genres || []).some(x => x.id === 16),
   };
+}
+// The US age rating (R, PG-13, TV-MA…) from TMDB, or '' if there isn't one.
+function usCert(d){
+  const us = r => r.iso_3166_1 === 'US';
+  if (d.release_dates) return ((((d.release_dates.results || []).find(us) || {}).release_dates || []).map(r => r.certification).find(Boolean)) || '';
+  if (d.content_ratings) return (((d.content_ratings.results || []).find(us) || {}).rating) || '';
+  return '';
 }
 // 'all' = made for all ages (G/PG, or a family film with no US rating); 'adult' = PG-13/R and up.
 function ageOf(x, o){
@@ -134,12 +142,13 @@ async function fillFilm(f, fixTitle){
     if (!f.tr && x.tr) f.tr = x.tr;
     if (x.po) f.po = x.po;
     if (x.lang) f.lang = x.lang;
-    if (rauKw){ if (isRaunchy(x)) f.rau = 1; else delete f.rau; f.rkx = 1; }
+    if (isRaunchy(x)) f.rau = 1; else delete f.rau;
+    f.rk2 = 1;
     if (!f.sc || f.sc.ax){ const sc = await ratingsFor(x); if (sc) f.sc = sc; }
     else if (!f.rtx && KEYS.omdb){ omdbScores(await omdbFor(x), f.sc); if (x.t10) f.sc.t = x.t10; }   // adds Rotten Tomatoes to films scored earlier
     if (KEYS.omdb && !omdbLimited) f.rtx = 1;
-    if (x.anim){ f.age = ageOf(x, await omdbFor(x)); if (!omdbLimited) f.agex = 1; }
-    if (KEYS.omdb){   // for the Arthouse chip: acclaimed but not a mainstream hit
+    if (x.anim && !f.agex){ f.age = ageOf(x, await omdbFor(x)); if (!omdbLimited) f.agex = 1; }
+    if (KEYS.omdb && !f.ivx){   // only when not checked yet, so detail refreshes don't use up OMDb lookups   // for the Arthouse chip: acclaimed but not a mainstream hit
       const o = await omdbFor(x);
       if (o){ if (isArthouse(o, Object.assign({}, x, {y: f.y || x.y}))) f.art = 1; else delete f.art; }
       if (!omdbLimited) f.ivx = 1;
@@ -149,7 +158,7 @@ async function fillFilm(f, fixTitle){
     /* network hiccup: leave it, it's retried next time */
   }
 }
-const needsFill = f => f.tm === undefined || (f.sc && f.sc.ax) || (f.tm && KEYS.omdb && !f.rtx) || (f.tm && (f.g || []).includes('animation') && !f.agex) || (f.tm && KEYS.omdb && !f.ivx && !omdbLimited) || (f.tm && !f.lang) || (f.tm && !f.rkx);
+const needsFill = f => f.tm === undefined || (f.sc && f.sc.ax) || (f.tm && KEYS.omdb && !f.rtx) || (f.tm && (f.g || []).includes('animation') && !f.agex) || (f.tm && KEYS.omdb && !f.ivx && !omdbLimited) || (f.tm && !f.lang) || (f.tm && !f.rk2);
 async function commitFill(){
   const pend = S.watchlist.concat(S.watched).filter(f => f.pp);
   if (!pend.length || !KEYS.tmdb){ pend.forEach(f => delete f.pp); commit(); return; }
@@ -229,6 +238,47 @@ function matches(f, P){
 const inCat = (f, k) => k === 'all' ? !isShow(f) : matches(f, {c:new Set(groupOf(k)==='c'?[k]:[]), g:new Set(groupOf(k)==='g'?[k]:[]), e:new Set(groupOf(k)==='e'?[k]:[]), l:new Set(groupOf(k)==='l'?[k]:[])});
 const TOP_SCORE = 75;
 const anyPicked = P => P.c.size + P.g.size + P.e.size + (P.l ? P.l.size : 0) > 0;
+// Filters: a few quick chips stay on screen; everything else lives in the Filters panel.
+// The filters you've turned on show under the bar as chips you can tap to remove.
+const GENRE_SECTION = () => [['art','Arthouse'],['rau','Raunchy']].concat(CHIP_GENRES);
+const FILTERS = {
+  todo: {quick: [['top','High rated']], sections: () => [['Show', [['sug','Suggested'],['tv','TV shows']]], ['Genre', GENRE_SECTION()], ['Era', ERAS], ['Language', LANGS]]},
+  done: {quick: [], sections: () => [['Show', [['tv','TV shows']]], ['Era', ERAS], ['Language', LANGS]]},
+  sug:  {quick: [['top','High rated']], sections: () => [['Show', [['tv','TV shows']]], ['Genre', GENRE_SECTION()], ['Era', ERAS], ['Language', LANGS]]},
+};
+const isOn = (P, k) => P[groupOf(k)].has(k);
+const flip = (P, k) => { const s2 = P[groupOf(k)]; s2.has(k) ? s2.delete(k) : s2.add(k); };
+// ctx: {P, kind: 'todo'|'done'|'sug', count: k => number|null, total: () => number|null, noun, onChange}
+function filterBar(box, ctx){
+  const F = FILTERS[ctx.kind], P = ctx.P;
+  box.innerHTML = '';
+  const chip = (k, l, on, onclick, n) => box.appendChild(el('button', {class:'chip' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick}, l, n != null ? el('span', {class:'c', text: String(n)}) : null));
+  for (const [k,l] of F.quick) chip(k, l, isOn(P, k), () => { flip(P, k); ctx.onChange(); }, ctx.count(k));
+  const active = F.sections().flatMap(([, keys]) => keys).filter(([k]) => isOn(P, k));
+  box.appendChild(el('button', {class:'chip fbtn' + (active.length ? ' on' : ''), 'aria-haspopup':'dialog', onclick: () => openFilters(ctx)}, '☰ Filters' + (active.length ? ' · ' + active.length : '')));
+  if (active.length){
+    box.appendChild(el('span', {class:'sep'}));
+    for (const [k,l] of active) chip(k, l + '  ✕', true, () => { flip(P, k); ctx.onChange(); }, null);
+  }
+}
+let fCtx = null;
+function openFilters(ctx){ fCtx = ctx; renderFilters(); $('fDlg').showModal(); }
+function renderFilters(){
+  if (!fCtx) return;
+  const P = fCtx.P, body = $('fBody'); body.innerHTML = '';
+  for (const [title, keys] of FILTERS[fCtx.kind].sections()){
+    body.appendChild(el('div', {class:'fsec', text: title}));
+    const row = el('div', {class:'chips'});
+    for (const [k,l] of keys){
+      const on = isOn(P, k), n = fCtx.count(k);
+      row.appendChild(el('button', {class:'chip' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => { flip(P, k); fCtx.onChange(); renderFilters(); }}, l, n != null ? el('span', {class:'c', text: String(n)}) : null));
+    }
+    body.appendChild(row);
+  }
+  const t = fCtx.total();
+  $('fDone').textContent = t == null ? 'Done' : 'Show ' + t + ' ' + fCtx.noun + (t === 1 ? '' : 's');
+}
+
 S.links = S.links || [];
 const $ = id => document.getElementById(id);
 const today = () => new Date().toISOString().slice(0,10);
@@ -331,21 +381,8 @@ function render(){
   for (const [v,l] of SORTS[tab]) sel.appendChild(el('option', {value:v, text:l}));
   sel.value = sorts[tab];
 
-  const chips = $('chips'); chips.innerHTML = ''; chips.style.display = '';
   const P = pick[tab], list = tab === 'todo' ? S.watchlist : S.watched;
-  const rows = tab === 'todo' ? [[['all','All'],['top','High rated'],['art','Arthouse'],['sug','Suggested'],['tv','TV shows'],['rau','Raunchy']].concat(CHIP_GENRES), ERAS, LANGS] : [[['all','All'],['tv','TV shows']].concat(ERAS), LANGS];
-  rows.forEach((row, ri) => {
-    if (ri) chips.appendChild(el('span',{class:'sep'}));
-    for (const [k,l] of row){
-      const on = k === 'all' ? !anyPicked(P) : P[groupOf(k)].has(k);
-      const n = list.filter(f => inCat(f, k)).length;
-      chips.appendChild(el('button', {class:'chip' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => {
-        if (k === 'all'){ P.c.clear(); P.g.clear(); P.e.clear(); P.l.clear(); }
-        else { const s2 = P[groupOf(k)]; s2.has(k) ? s2.delete(k) : s2.add(k); }
-        render();
-      }}, l, el('span',{class:'c', text:String(n)})));
-    }
-  });
+  filterBar($('chips'), {P, kind: tab, noun: 'film', count: k => list.filter(f => inCat(f, k)).length, total: () => list.filter(f => matches(f, P)).length, onChange: render});
   const lk = $('links'); lk.innerHTML = '';
   if (tab === 'todo' && S.links.length){
     lk.appendChild(el('h3', {text:'Lists to dig through'}));
@@ -464,7 +501,7 @@ $('rateSave').onclick = () => {
   if (mode === 'move'){
     S.watchlist = S.watchlist.filter(x => x.id !== f.id);
     const o = S.watched.reduce((m,x) => Math.max(m, x.o||0), 0) + 1;
-    S.watched.push(Object.assign({id: uid(), t: f.t, y: f.y, u: f.u, g: f.g, p: f.p, tr: f.tr, pp: f.pp, dr: f.dr, sc: f.sc, sid: f.sid, tm: f.tm, po: f.po, lang: f.lang, rau: f.rau, rkx: f.rkx, age: f.age, agex: f.agex, art: f.art, ivx: f.ivx, o}, upd));
+    S.watched.push(Object.assign({id: uid(), t: f.t, y: f.y, u: f.u, g: f.g, p: f.p, tr: f.tr, pp: f.pp, dr: f.dr, sc: f.sc, sid: f.sid, tm: f.tm, po: f.po, lang: f.lang, rau: f.rau, rk2: f.rk2, age: f.age, agex: f.agex, art: f.art, ivx: f.ivx, o}, upd));
     moved = f.t;
   } else {
     Object.assign(S.watched.find(x => x.id === f.id), upd);
@@ -650,7 +687,8 @@ async function inParallel(list, limit, fn){
   const worker = async () => { while (i < list.length){ const item = list[i++]; await fn(item); } };
   await Promise.all(Array.from({length: Math.min(limit, list.length)}, worker));
 }
-// "Raunchy": comedies TMDB tags with crude / sexual humour keywords (looked up by name once, kept on this device).
+// "Raunchy": grown-up comedies. Comedy, not a drama, documentary, family film or animation, and not rated G/PG.
+// TMDB's crude-humour keywords (looked up by name once, kept on this device) also count.
 const RAUNCHY_KEYWORDS = ['sex comedy', 'raunchy comedy', 'gross out comedy', 'gross-out comedy', 'teen sex comedy', 'crude humor', 'stoner comedy', 'sexual humor', 'toilet humor', 'buddy comedy'];
 let rauKw = null;
 async function loadRaunchy(){
@@ -664,7 +702,13 @@ async function loadRaunchy(){
   if (ids.length){ rauKw = new Set(ids); try { localStorage.setItem('films-raunchy-kw-v1', JSON.stringify({ids})); } catch(e) {} }
   return rauKw;
 }
-const isRaunchy = x => !!rauKw && (x.g || []).includes('comedy') && (x.kw || []).some(k => rauKw.has(k));
+function isRaunchy(x){
+  const gi = x.gids || [];
+  if (!gi.includes(35) || x.fam || x.anim || gi.includes(99) || gi.includes(10751) || gi.includes(10762)) return false;
+  if (rauKw && (x.kw || []).some(k => rauKw.has(k))) return true;
+  if (gi.includes(18)) return false;   // dramedies (Green Book, The Intouchables) aren't raunchy
+  return !/^(G|PG|TV-Y|TV-Y7|TV-Y7-FV|TV-G|TV-PG)$/i.test(x.cert || '');
+}
 const ERA_RANGE = {new: [2024, 2100], '10s': [2010, 2023], '00s': [2000, 2009], old: [1880, 1999]};
 let xmasKeyword = null;
 async function refreshSug(){
@@ -711,7 +755,8 @@ async function refreshSug(){
       if (!yr || haveIds.has(type + ':' + x.id) || haveKeys.has(norm(x.title || x.name)) || prev.has(type + ':' + x.id)) return false;
       const it = {g: mapGenres(x.genre_ids), y: yr}, gi = x.genre_ids || [];
       if (P.l.size && !P.l.has(langOf({lang: x.original_language}))) return false;
-      if (gi.some(g => g === 10770 || g === 10762)) return false;   // TV movies, kids' shows (small kids' films fail the "known" check)
+      if (gi.some(g => g === 10770 || g === 10762)) return false;
+      if (P.c.has('rau') && (!gi.includes(35) || gi.some(g => g === 18 || g === 16 || g === 99 || g === 10751))) return false;   // Raunchy: comedies only   // TV movies, kids' shows (small kids' films fail the "known" check)
       if ((x.vote_count || 0) < (P.c.has('art') ? 100 : 300)) return false;      // barely-seen films
       if (P.c.has('art') && (x.vote_count || 0) > 12000) return false;             // arthouse: skip the big hits
       if (P.c.has('top') && !(x.vote_average >= 7.5)) return false;
@@ -752,7 +797,7 @@ async function refreshSug(){
         if (P.c.has('art') ? !isArthouse(o, x) : !isKnown(o, x)) return;   // arthouse: curated or critics' pick; otherwise: well known
         if (P.c.has('top') && !isAcclaimed(o, x)) return;        // High rated: critics/awards too
         if (isKids(x, o) && !P.g.has('anim_kids')) return;       // kids' films only with "Animation · all ages"
-        const it = {id: uid(), tm: x.tm, t: x.t, y: x.y, dr: x.dr, g: x.g, p: x.p, tr: x.tr, po: x.po, lang: x.lang, rau: isRaunchy(x) ? 1 : undefined, rkx: rauKw ? 1 : undefined, why: c.why, fb: c.fb || '', art: isArthouse(o, x) ? 1 : undefined, age: x.anim ? ageOf(x, o) : undefined, agex: x.anim ? 1 : undefined, aw: o && o.Awards && o.Awards !== 'N/A' ? o.Awards : ''};
+        const it = {id: uid(), tm: x.tm, t: x.t, y: x.y, dr: x.dr, g: x.g, p: x.p, tr: x.tr, po: x.po, lang: x.lang, rau: isRaunchy(x) ? 1 : undefined, rk2: 1, why: c.why, fb: c.fb || '', art: isArthouse(o, x) ? 1 : undefined, age: x.anim ? ageOf(x, o) : undefined, agex: x.anim ? 1 : undefined, aw: o && o.Awards && o.Awards !== 'N/A' ? o.Awards : ''};
         if (wantXmas && !it.g.includes('christmas')) it.g = it.g.concat('christmas').slice(-3);
         const sc = await ratingsFor(x); if (sc) it.sc = sc;
         if (!matches(it, P) || items.length >= 15) return;   // the full details didn't fit the chosen categories after all
@@ -772,7 +817,7 @@ async function refreshSug(){
         : {sort_by: 'vote_count.desc', 'vote_count.gte': 1000, 'vote_average.gte': P.c.has('top') ? 7.3 : 6.6, without_genres: '10770'};
       const gids = [...P.g].flatMap(k => OUR_TO_TMDB[k] || []).concat(P.c.has('rau') ? [35] : []);
       if (gids.length) params.with_genres = gids.join('|');
-      if (P.c.has('rau') && rauKw) params.with_keywords = [...rauKw].join('|');
+      if (P.c.has('rau')){ params.without_genres = '18,16,99,10751'; if (!P.c.has('tv')){ params.certification_country = 'US'; params['certification.gte'] = 'PG-13'; } }
       if (wantXmas){
         if (!xmasKeyword){ const kw = await tmdb('/search/keyword', {query: 'christmas'}); xmasKeyword = ((kw.results || []).find(k => k.name.toLowerCase() === 'christmas') || (kw.results || [])[0] || {}).id; }
         if (xmasKeyword) params.with_keywords = xmasKeyword;
@@ -814,20 +859,10 @@ function renderSug(){
     : (sgBusy ? '' : 'Pick categories, then tap Find picks');
   $('sgRefresh').textContent = '↻ Find picks';
   $('sgClear').style.display = items.length ? '' : 'none';
-  const ch = $('sgChips'); ch.innerHTML = '';
-  const grp = k => sgPick[groupOf(k)];
-  [[['all','All'],['top','High rated'],['art','Arthouse'],['tv','TV shows'],['rau','Raunchy']].concat(CHIP_GENRES), ERAS, LANGS].forEach((row, ri) => {
-    if (ri) ch.appendChild(el('span', {class:'sep'}));
-    for (const [k,l] of row){
-      const on = k === 'all' ? !key : grp(k).has(k);
-      const n = items.length ? items.filter(it => inCat(it, k)).length : null;
-      ch.appendChild(el('button', {class:'chip' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => {
-        if (k === 'all'){ sgPick.c.clear(); sgPick.g.clear(); sgPick.e.clear(); sgPick.l.clear(); } else { const s2 = grp(k); s2.has(k) ? s2.delete(k) : s2.add(k); }
-        if (!sgBusy) $('sgMsg').textContent = '';
-        renderSug();
-      }}, l, n != null ? el('span', {class:'c', text: String(n)}) : null));
-    }
-  });
+  filterBar($('sgChips'), {P: sgPick, kind: 'sug', noun: 'pick',
+    count: k => items.length ? items.filter(it => inCat(it, k)).length : null,
+    total: () => items.length ? items.filter(it => matches(it, sgPick)).length : null,
+    onChange: () => { if (!sgBusy) $('sgMsg').textContent = ''; renderSug(); }});
   const ul = $('sgList'); ul.innerHTML = '';
   const all = S.watchlist.concat(S.watched);
   if (items.length && !shown.length) ul.appendChild(el('li', {class:'empty', text:'None of these picks fit. Tap Find picks to search these categories.'}));
@@ -846,7 +881,7 @@ function renderSug(){
       : el('div', {style:'display:flex;flex-direction:column;gap:6px'},
           el('button', {class:'btn small primary', text:'+ Add', onclick: () => addSuggestion(it)}),
           el('button', {class:'btn small', text:'✕ Not for me', onclick: () => notForMe(it)}),
-          el('button', {class:'btn small', text:'✓ Seen it', onclick: () => openRate({id: uid(), t: it.t, y: it.y, g: it.g || [], p: it.p || '', tr: it.tr || null, tm: it.tm, po: it.po, lang: it.lang, rau: it.rau, rkx: it.rkx, age: it.age, agex: it.agex, art: it.art, dr: it.dr || '', sc: it.sc ? Object.assign({}, it.sc) : undefined, sid: it.id, r: null}, 'move')}));
+          el('button', {class:'btn small', text:'✓ Seen it', onclick: () => openRate({id: uid(), t: it.t, y: it.y, g: it.g || [], p: it.p || '', tr: it.tr || null, tm: it.tm, po: it.po, lang: it.lang, rau: it.rau, rk2: it.rk2, age: it.age, agex: it.agex, art: it.art, dr: it.dr || '', sc: it.sc ? Object.assign({}, it.sc) : undefined, sid: it.id, r: null}, 'move')}));
     const po = it.po ? el('img', {class:'po tap', src: posterURL(it), alt:'Poster of ' + it.t, loading:'lazy', onclick: () => showPoster(it)}) : el('div', {class:'po'});
     ul.appendChild(el('li', {class:'film'}, po, info, btns, more));
   }
@@ -860,7 +895,7 @@ function notForMe(it){
 }
 function addSuggestion(it){
   if (S.watchlist.some(x => keyOf(x) === keyOf(it))){ flash('Already on your list'); return; }
-  const f = {id: uid(), t: it.t, y: it.y, d: today(), c: 'other', g: it.g || [], n: '', p: it.p || '', tr: it.tr || null, tm: it.tm, po: it.po, lang: it.lang, rau: it.rau, rkx: it.rkx, age: it.age, agex: it.agex, art: it.art, ivx: it.art !== undefined ? 1 : undefined, dr: it.dr || '', src: 's', sid: it.id, why: it.why || ''};
+  const f = {id: uid(), t: it.t, y: it.y, d: today(), c: 'other', g: it.g || [], n: '', p: it.p || '', tr: it.tr || null, tm: it.tm, po: it.po, lang: it.lang, rau: it.rau, rk2: it.rk2, age: it.age, agex: it.agex, art: it.art, ivx: it.art !== undefined ? 1 : undefined, dr: it.dr || '', src: 's', sid: it.id, why: it.why || ''};
   if (it.sc) f.sc = Object.assign({}, it.sc);
   S.watchlist.push(f); added = f.t;
   commit(); renderSug();
@@ -875,6 +910,12 @@ $('sgClear').onclick = () => {
   commit(true); renderSug();
 };
 $('sgClose').onclick = () => $('sgDlg').close();
+$('fDone').onclick = () => $('fDlg').close();
+$('fClear').onclick = () => {
+  if (!fCtx) return;
+  for (const [, keys] of FILTERS[fCtx.kind].sections()) for (const [k] of keys) fCtx.P[groupOf(k)].delete(k);
+  fCtx.onChange(); renderFilters();
+};
 
 // ---- poster preview: tap a poster to see it large, tap anywhere to close ----
 function showPoster(f){
