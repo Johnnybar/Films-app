@@ -600,7 +600,13 @@ function isKnown(o, x){
   const recent = x.y && x.y >= new Date().getFullYear() - 1;
   if (!o) return x.votes >= (recent ? 500 : 2000);   // no OMDb key: TMDB vote count instead
   const votes = parseInt(String(o.imdbVotes || '0').replace(/,/g, ''), 10);
-  return votes >= (recent ? 15000 : 50000);
+  if (votes >= (recent ? 15000 : 50000)) return true;
+  // Cult/indie films critics vouch for (Jim Cummings, Christopher Guest) count with a smaller audience.
+  // B-movies don't get these reviews, so they still stay out.
+  const mc = parseInt(o.Metascore, 10);
+  const rt = parseInt(((o.Ratings || []).find(r => r.Source === 'Rotten Tomatoes') || {}).Value, 10);
+  const vouched = mc >= 65 || (rt >= 85 && mc >= 55);
+  return vouched && votes >= (recent ? 3000 : 8000);
 }
 // "Arthouse" chip: critics love it, but it isn't a mainstream hit (think The Square, Monos, Another Round, Dream Scenario).
 const awardsScore = o => { const m = ((o && o.Awards) || '').match(/(\d+) wins?/); return m ? +m[1] : 0; };
@@ -758,7 +764,7 @@ async function refreshSug(){
       if (P.l.size && !P.l.has(langOf({lang: x.original_language}))) return false;
       if (gi.some(g => g === 10770 || g === 10762)) return false;
       if (P.c.has('rau') && (!gi.includes(35) || gi.some(g => g === 18 || g === 16 || g === 99 || g === 10751))) return false;   // Raunchy: comedies only   // TV movies, kids' shows (small kids' films fail the "known" check)
-      if ((x.vote_count || 0) < (P.c.has('art') ? 100 : 300)) return false;      // barely-seen films
+      if ((x.vote_count || 0) < (P.c.has('art') ? 100 : 150)) return false;      // barely-seen films
       if (P.c.has('art') && (x.vote_count || 0) > 12000) return false;             // arthouse: skip the big hits
       if (P.c.has('top') && !(x.vote_average >= 7.5)) return false;
       if (P.g.size && !P.g.has('christmas') && ![...P.g].some(k => /^anim_/.test(k) ? it.g.includes('animation') : it.g.includes(k))) return false;
