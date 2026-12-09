@@ -252,9 +252,9 @@ const anyPicked = P => P.c.size + P.g.size + P.e.size + (P.l ? P.l.size : 0) > 0
 // The filters you've turned on show under the bar as chips you can tap to remove.
 const GENRE_SECTION = () => [['art','Arthouse'],['rau','Raunchy']].concat(CHIP_GENRES);
 const FILTERS = {
-  todo: {quick: [['top','High rated']], sections: () => [['Show', [['sug','Suggested'],['tv','TV shows']]], ['Genre', GENRE_SECTION()], ['Era', ERAS], ['Language', LANGS]]},
-  done: {quick: [], sections: () => [['Show', [['tv','TV shows']]], ['Era', ERAS], ['Language', LANGS]]},
-  sug:  {quick: [['top','High rated']], sections: () => [['Show', [['tv','TV shows']]], ['Genre', GENRE_SECTION()], ['Era', ERAS], ['Language', LANGS]]},
+  todo: {quick: [], sections: () => [['Only show', [['top','High rated'],['sug','Suggested'],['tv','TV shows']]], ['Genre', GENRE_SECTION()], ['Era', ERAS], ['Language', LANGS]]},
+  done: {quick: [], sections: () => [['Only show', [['tv','TV shows']]], ['Era', ERAS], ['Language', LANGS]]},
+  sug:  {quick: [], sections: () => [['Only show', [['top','High rated'],['tv','TV shows']]], ['Genre', GENRE_SECTION()], ['Era', ERAS], ['Language', LANGS]]},
 };
 const isOn = (P, k) => P[groupOf(k)].has(k);
 const flip = (P, k) => { const s2 = P[groupOf(k)]; s2.has(k) ? s2.delete(k) : s2.add(k); };
@@ -599,7 +599,7 @@ function removeFilm(f, which){
 }
 
 // ---- suggestions: TMDB recommendations for your top-scored films ----
-const sgPick = {c:new Set(), g:new Set(), e:new Set(), l:new Set()};
+const sgPick = {c:new Set(['top']), g:new Set(), e:new Set(), l:new Set()};   // High rated is on by default
 let sgBusy = false;
 // Batches are kept per chip combination ('' = All), so switching back shows the last batch without reloading.
 const sgKey = () => [...sgPick.c].concat([...sgPick.g].sort(), [...sgPick.e].sort(), [...sgPick.l].sort()).join(',');
@@ -1112,6 +1112,7 @@ $('setSignOut').onclick = async () => { $('setDlg').close(); await signOut(auth)
 
 // ---- sign in and start ----
 const restoreY = restoreView();
+pick.todo.c.add('top');   // High rated is on each time the app opens; turn it off in Filters
 for (const t of ['todo','done']) pick[t].g.delete('animation');   // replaced by the two animation chips
 for (const k of [...pick.done.c]) if (k !== 'tv') pick.done.c.delete(k); for (const k of [...pick.todo.c]) if (!['sug','top','art','tv'].includes(k)) pick.todo.c.delete(k);
 render();
