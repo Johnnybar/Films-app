@@ -12,6 +12,14 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
+<link rel="modulepreload" href="app.js">
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js">
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js">
+<link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js">
+<link rel="preconnect" href="https://firestore.googleapis.com">
+<link rel="preconnect" href="https://identitytoolkit.googleapis.com">
+<link rel="preconnect" href="https://securetoken.googleapis.com">
+<link rel="preconnect" href="https://image.tmdb.org">
 <style>
 :root{color-scheme:dark;--bg:#14161a;--panel:#1c1f25;--line:#2a2e36;--text:#e9e6df;--muted:#8d929c;--accent:#f2b84b;--green:#5fc28a;--red:#e06c6c}
 *{box-sizing:border-box}
@@ -117,10 +125,17 @@ dialog:focus,dialog:focus-visible{outline:2px solid var(--accent);outline-offset
 #poDlg::backdrop{background:rgba(0,0,0,.85)}
 #poImg{display:block;width:auto;max-width:94vw;max-height:84dvh;border-radius:12px;object-fit:contain;background:var(--panel);min-width:200px;min-height:300px}
 #poCap{margin-top:10px;color:var(--text);font-size:14px;text-align:center}
+#splash{position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px;transition:opacity .25s}
+#splash.gone{opacity:0;pointer-events:none}
+#splash .t{font-family:Georgia,'Times New Roman',serif;font-size:44px;color:var(--text);letter-spacing:.5px}
+#splash .spin{width:28px;height:28px;border:3px solid var(--line);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){#splash .spin{animation-duration:2.4s}}
 .wrap{padding-top:max(20px,env(safe-area-inset-top));padding-bottom:max(80px,env(safe-area-inset-bottom))}
 </style>
 </head>
 <body class="signed-out">
+<div id="splash" role="status" aria-label="Loading your films"><div class="t">Films</div><div class="spin"></div></div>
 <script>try { if (localStorage.getItem('films-signed-in')) document.body.classList.remove('signed-out'); } catch(e) {}</script>
 <div class="wrap">
   <header><h1>Films</h1><span id="status"></span></header>

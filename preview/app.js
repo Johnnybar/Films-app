@@ -1,6 +1,3 @@
-import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, onAuthStateChanged, signOut } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-import { getFirestore, doc, getDoc, setDoc } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 // Public web config (not secret): your data is protected by Firestore's security rules and your Google sign-in.
 const firebaseConfig = {
@@ -11,9 +8,19 @@ const firebaseConfig = {
   messagingSenderId: "32027654748",
   appId: "1:32027654748:web:3b73e64f51a7af70308499"
 };
-const fbApp = initializeApp(firebaseConfig);
-const auth = getAuth(fbApp);
-const db = getFirestore(fbApp);
+// Firebase loads in the background, so the lists saved on this device show straight away instead of waiting for it.
+const FB = 'https://www.gstatic.com/firebasejs/10.12.2/';
+let auth, db, doc, getDoc, setDoc, signOut, GoogleAuthProvider, signInWithPopup, signInWithRedirect;
+const fbReady = Promise.all([import(FB + 'firebase-app.js'), import(FB + 'firebase-auth.js'), import(FB + 'firebase-firestore.js')]).then(([A, B, C]) => {
+  const fbApp = A.initializeApp(firebaseConfig);
+  auth = B.getAuth(fbApp); db = C.getFirestore(fbApp);
+  ({doc, getDoc, setDoc} = C);
+  ({signOut, GoogleAuthProvider, signInWithPopup, signInWithRedirect} = B);
+  return B;
+});
+// Loading screen: stays up until your lists (or the sign-in screen) are ready to show.
+function hideSplash(){ const sp = document.getElementById('splash'); if (sp && !sp.classList.contains('gone')){ sp.classList.add('gone'); setTimeout(() => sp.remove(), 300); } }
+setTimeout(hideSplash, 8000);   // never get stuck on it
 
 // Preview copy (johnnybar.github.io/Films-app/preview/): works on a separate copy of your lists, never the real ones.
 const PREVIEW = /\/preview\//.test(location.pathname);
@@ -1107,25 +1114,30 @@ const restoreY = restoreView();
 for (const t of ['todo','done']) pick[t].g.delete('animation');   // replaced by the two animation chips
 for (const k of [...pick.done.c]) if (k !== 'tv') pick.done.c.delete(k); for (const k of [...pick.todo.c]) if (!['sug','top','art','tv'].includes(k)) pick.todo.c.delete(k);
 render();
+if (S.watchlist.length + S.watched.length && localStorage.getItem('films-signed-in')) hideSplash();   // saved lists: show them right away
 if (restoreY) requestAnimationFrame(() => window.scrollTo(0, restoreY));
 window.addEventListener('pagehide', saveView);
 
 $('signInBtn').onclick = async () => {
   $('signMsg').textContent = '';
+  try { await fbReady; } catch(e){ $('signMsg').textContent = 'Couldn’t connect. Check your connection and try again.'; return; }
   const provider = new GoogleAuthProvider();
   try { await signInWithPopup(auth, provider); }
   catch(e){
-    if (e && /popup-blocked|operation-not-supported|web-storage-unsupported/.test(e.code || '')) { try { await signInWithRedirect(auth, provider); return; } catch(_){} }
+    if (e && /popup-blocked|operation-not-supported|web-storage-unsupported/.test(e.code || '')) { try { localStorage.setItem('films-redirect', '1'); await signInWithRedirect(auth, provider); return; } catch(_){} }
     if (!/popup-closed|cancelled-popup/.test((e && e.code) || '')) $('signMsg').textContent = 'Sign-in didn’t work (' + ((e && e.code) || 'error') + '). Try again.';
   }
 };
-getRedirectResult(auth).catch(() => {});
-onAuthStateChanged(auth, async u => {
+fbReady.then(B => {
+// Only finish a redirect sign-in if one was started (checking costs an extra load on every launch).
+try { if (localStorage.getItem('films-redirect')){ localStorage.removeItem('films-redirect'); B.getRedirectResult(auth).catch(() => {}); } } catch(e) {}
+B.onAuthStateChanged(auth, async u => {
   user = u;
   document.body.classList.toggle('signed-out', !u);
   // Remembered so the next launch opens straight into your lists instead of flashing the sign-in screen.
   try { u ? localStorage.setItem('films-signed-in', '1') : localStorage.removeItem('films-signed-in'); } catch(e) {}
-  if (!u){ stateRef = keysRef = null; return; }
+  if (!u){ stateRef = keysRef = null; hideSplash(); return; }
+  if (S.watchlist.length + S.watched.length) hideSplash();   // lists saved on this device are already on screen
   stateRef = doc(db, 'users', u.uid, 'data', PREVIEW ? 'films-preview' : 'films');
   if (PREVIEW){   // first visit to the preview: start from a copy of your real lists (the real ones are only read)
     try {
@@ -1146,7 +1158,9 @@ onAuthStateChanged(auth, async u => {
     } else if (!KEYS.tmdb) openSettings('Add your TMDB key to get posters, trailers and details.');
     else backfill();
   } catch(e){ flash('Couldn’t load your lists — check your connection.'); }
+  hideSplash();
 });
+}).catch(() => { flash('Couldn’t connect — showing the lists saved on this device.'); hideSplash(); });
 // Coming back to the app: pick up changes made on another device.
 document.addEventListener('visibilitychange', async () => {
   if (document.visibilityState !== 'visible' || !stateRef || document.querySelector('dialog[open]')) return;
