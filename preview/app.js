@@ -1047,6 +1047,7 @@ function saveView(){
   } catch(e) {}
 }
 function restoreView(){
+  query = ''; $('q').value = '';   // the browser can refill it on its own; start with an empty search
   let v = null;
   try { v = JSON.parse(localStorage.getItem(VIEW_KEY) || 'null'); } catch(e) {}
   if (!v) return null;
@@ -1055,7 +1056,7 @@ function restoreView(){
   if (v.pick) for (const t of ['todo','done']) for (const g of ['c','g','e','l']) for (const k of (v.pick[t] && v.pick[t][g]) || []) pick[t][g].add(k);
   if (v.pageSize) for (const t of ['todo','done']) if (PAGE_SIZES.some(p => p[0] === v.pageSize[t])) pageSize[t] = v.pageSize[t];
   if (v.page) for (const t of ['todo','done']) if (v.page[t] > 0) page[t] = v.page[t];
-  if (typeof v.query === 'string'){ query = v.query; $('q').value = v.query; }
+  // The search box always starts empty.
   const fresh = Date.now() - (v.ts || 0) < 2 * 60 * 1000;   // just reloaded after a save
   if (fresh) for (const id of v.open || []) openIds.add(id);
   return fresh ? v.y : null;
