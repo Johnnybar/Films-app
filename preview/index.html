@@ -12,7 +12,6 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-192.png">
-<link rel="modulepreload" href="app.js">
 <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js">
 <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js">
 <link rel="modulepreload" href="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js">
@@ -262,6 +261,19 @@ dialog:focus,dialog:focus-visible{outline:2px solid var(--accent);outline-offset
   <img id="poImg" alt="">
   <div id="poCap"></div>
 </dialog>
-<script type="module" src="app.js"></script>
+<script>
+// Always run the newest version: ask which version is current (never cached), and load exactly that.
+// If this page itself is an old cached copy, reload a fresh one first.
+(function(){
+  var MINE = '202612112227';
+  var go = function(v){ var s = document.createElement('script'); s.type = 'module'; s.src = 'app.js?v=' + (v || MINE); document.body.appendChild(s); };
+  var done = false, t = setTimeout(function(){ if (!done){ done = true; go(); } }, 2500);
+  fetch('version.json?t=' + Date.now(), {cache: 'no-store'}).then(function(r){ return r.json(); }).then(function(j){
+    if (done) return; done = true; clearTimeout(t);
+    if (j.v && j.v !== MINE && location.search.indexOf('v=' + j.v) < 0){ location.replace(location.pathname + '?v=' + j.v + location.hash); return; }
+    go(j.v);
+  }).catch(function(){ if (!done){ done = true; clearTimeout(t); go(); } });
+})();
+</script>
 </body>
 </html>
