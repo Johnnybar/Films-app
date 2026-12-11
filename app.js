@@ -960,7 +960,7 @@ function addSuggestion(it){
   commit(); renderSug();
 }
 $('sgBtn').onclick = openSuggest;
-$('sgRefresh').onclick = refreshSug;
+$('sgRefresh').onclick = () => refreshSug();   // not refreshSug directly: the click event would be taken as a "More like this" film
 // Clear the current picks (films you already added stay on your lists).
 $('sgClear').onclick = () => {
   if (sgBusy || !(sgBatches().last || {}).items) return;
